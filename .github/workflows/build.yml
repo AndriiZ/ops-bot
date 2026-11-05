@@ -77,9 +77,22 @@ jobs:
           setup=artifacts/ops-bot-setup.tar.gz
           version=$(basename "$file" .tar.gz)
           tag=v${version#ops-bot-}
-          # The notes are the English texts of CHANGES.json.
-          tar -xzOf "$file" CHANGES.json | jq -r '.changes[] | "- " + .en' > notes.md
-          [[ -s notes.md ]] || echo "No changes." > notes.md
+          # The notes: the changes after the previous release, one in each line "- 🇺🇦 <uk> 🇬🇧 <en>" from CHANGES.json.
+          # The bot announces the release from these notes: src/OpsBot/Services/ReleaseNotes.cs reads this format.
+          # A second run for the same tag must not take this tag as the previous release.
+          prev=$(gh release list --limit 5 --json tagName --jq "[.[].tagName | select(. != \"$tag\")][0] // empty")
+          tar -xzOf "$file" CHANGES.json > changes.json
+          {
+            echo "Commit $GITHUB_SHA."
+            echo
+            if [[ -n $prev ]]; then
+              echo "Changes since $prev:"
+              jq -r --argjson prev "${prev##*.}" '.changes[] | select(.build > $prev) | "- 🇺🇦 " + .uk + " 🇬🇧 " + .en' changes.json
+            else
+              echo "Changes:"
+              jq -r '.changes[:20][] | "- 🇺🇦 " + .uk + " 🇬🇧 " + .en' changes.json
+            fi
+          } > notes.md
           # A second run for the same commit replaces the files of the release.
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$file" "$file.sha256" "$setup" --clobber

@@ -16,7 +16,9 @@ internal sealed class BotHandler(
     ServiceInspector inspector,
     ChangeReader changes,
     DeployRequests requests,
-    AdminLanguages languages)
+    AdminLanguages languages,
+    MenuVersions menus,
+    IProxyCheck proxies)
 {
     private readonly TimeZoneInfo zone = FindZone(opsOptions.Value.TimeZone);
 
@@ -49,12 +51,86 @@ internal sealed class BotHandler(
         }
 
         var t = Texts.For(languages.Get(user.Id, user.LanguageCode));
-        var card = command switch
+        // A button of the command menu is a command, not a text: its text has no "/".
+        var name = CommandMenu.TryGetCommand(text, out var menuCommand)
+            ? menuCommand
+            : command switch { "/start" => "start", "/status" => "status", "/proxy" => "proxy", _ => "help" };
+        await RunCommandAsync(name, message.Chat.Id, user.Id, t, cancellationToken);
+
+        // The buttons changed after the administrator got them (or the administrator never got them): the bot sends them once.
+        if (name is not ("start" or "lang") && menus.Get(user.Id) < CommandMenu.Version)
         {
-            "/start" or "/status" => await OverviewAsync(t, cancellationToken),
-            _ => new Card(t.Help),
-        };
-        await SendAsync(message.Chat.Id, card, cancellationToken);
+            await SendMenuAsync(message.Chat.Id, user.Id, t, cancellationToken);
+        }
+    }
+
+    /// <summary>The command of the slash, of a menu button or of a button «Інші команди».</summary>
+    private async Task RunCommandAsync(string name, long chatId, long userId, Texts t, CancellationToken cancellationToken)
+    {
+        switch (name)
+        {
+            case "start":
+                await SendMenuAsync(chatId, userId, t, cancellationToken);
+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
+                break;
+            case "status":
+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
+                break;
+            case "proxy":
+                await StartProxyCheckAsync(chatId, t, cancellationToken);
+                break;
+            case CommandMenu.MoreCommand:
+                await SendAsync(chatId, new Card(t.MoreTitle, CommandMenu.MoreKeyboard(t)), cancellationToken);
+                break;
+            case "lang":
+                t = Texts.For(t.Language == Language.Uk ? Language.En : Language.Uk);
+                languages.Set(userId, t.Language);
+                // The labels of the buttons change with the language.
+                await SendMenuAsync(chatId, userId, t, cancellationToken);
+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
+                break;
+            default:
+                await SendAsync(chatId, new Card(t.Help), cancellationToken);
+                break;
+        }
+    }
+
+    /// <summary>The command buttons under the input field.</summary>
+    private async Task SendMenuAsync(long chatId, long userId, Texts t, CancellationToken cancellationToken)
+    {
+        await bot.SendMessage(chatId, t.MenuShown, ParseMode.Html, replyMarkup: CommandMenu.Keyboard(t), linkPreviewOptions: Notifier.NoPreview,
+            cancellationToken: cancellationToken);
+        menus.Set(userId, CommandMenu.Version);
+    }
+
+    /// <summary>/proxy: the check can take up to a minute: it runs in the background and replaces this message with the result.</summary>
+    private async Task StartProxyCheckAsync(long chatId, Texts t, CancellationToken cancellationToken)
+    {
+        var sent = await bot.SendMessage(chatId, t.ProxyChecking, ParseMode.Html, linkPreviewOptions: Notifier.NoPreview,
+            cancellationToken: cancellationToken);
+        if (!proxies.TryStart(chatId, sent.MessageId, t.Language))
+        {
+            await bot.EditMessageText(chatId, sent.MessageId, t.ProxyCheckRunning, ParseMode.Html, linkPreviewOptions: Notifier.NoPreview,
+                cancellationToken: cancellationToken);
+        }
+    }
+
+    /// <summary>The button "px:run": the check again in the same message. Returns the text for the answer to the button.</summary>
+    private async Task<string?> RestartProxyCheckAsync(Texts t, Message message, CancellationToken cancellationToken)
+    {
+        if (proxies.IsRunning)
+        {
+            return t.ProxyCheckRunning;
+        }
+
+        // The text "checking" goes first: the check can end quickly and replace it with the result.
+        await EditAsync(message, new Card(t.ProxyChecking), cancellationToken);
+        if (!proxies.TryStart(message.Chat.Id, message.MessageId, t.Language))
+        {
+            await EditAsync(message, new Card(t.ProxyCheckRunning, Cards.ProxyKeyboard(t)), cancellationToken);
+        }
+
+        return null;
     }
 
     private async Task OnCallbackAsync(CallbackQuery query, CancellationToken cancellationToken)
@@ -76,6 +152,14 @@ internal sealed class BotHandler(
                 t = Texts.For(t.Language == Language.Uk ? Language.En : Language.Uk);
                 languages.Set(query.From.Id, t.Language);
                 await EditAsync(message, await OverviewAsync(t, cancellationToken), cancellationToken);
+                // The labels of the command buttons change with the language.
+                await SendMenuAsync(message.Chat.Id, query.From.Id, t, cancellationToken);
+                break;
+            case ["px", "run"]:
+                notice = await RestartProxyCheckAsync(t, message, cancellationToken);
+                break;
+            case ["cmd", var menuCommand] when CommandMenu.IsMoreCommand(menuCommand):
+                await RunCommandAsync(menuCommand, message.Chat.Id, query.From.Id, t, cancellationToken);
                 break;
             case ["s", var id]:
                 notice = await ShowServiceAsync(t, message, id, cancellationToken);

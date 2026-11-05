@@ -1,4 +1,5 @@
 using System.Text;
+using OpsBot.Networking;
 using OpsBot.Services;
 using Telegram.Bot.Types.ReplyMarkups;
 
@@ -9,7 +10,8 @@ internal sealed record Card(string Text, InlineKeyboardMarkup? Keyboard = null);
 
 /// <summary>
 /// The messages of the bot. The callback data: "o" overview, "s:id" service, "d:id:v" and "D:id:v" deploy (ask, confirm),
-/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language. Telegram accepts up to 64 bytes.
+/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language, "px:run" the proxy check again,
+/// "cmd:name" a command of the button «Інші команди». Telegram accepts up to 64 bytes.
 /// </summary>
 internal static class Cards
 {
@@ -145,6 +147,62 @@ internal static class Cards
         new(t.JournalTitle(Html.Escape(service.Title)) + "\n" + (journal is null
             ? t.NoJournal
             : $"<pre>{Html.Escape(Html.Tail(journal.Trim(), 3500))}</pre>"));
+
+    /// <summary>The button of the proxy check: "px:run" starts the check again in the same message.</summary>
+    public static InlineKeyboardMarkup ProxyKeyboard(Texts t) => new(Button(t.RunAgain, "px:run"));
+
+    /// <summary>The result of the check of the proxies. The first proxy is the main proxy, the others are reserve proxies.</summary>
+    public static Card ProxyReport(Texts t, IReadOnlyList<ProxyCheckResult> results)
+    {
+        if (results.Count == 0)
+        {
+            return new Card(t.NoProxies, ProxyKeyboard(t));
+        }
+
+        var text = new StringBuilder(t.ProxyTitle).Append('\n');
+        for (var i = 0; i < results.Count; i++)
+        {
+            var result = results[i];
+            var connected = result.Steps.FirstOrDefault(s => s.Step == ProxyCheckStep.Connect)?.Failure is null;
+            var icon = result.Works ? "✅" : connected ? "⚠️" : "❌";
+            text.Append($"\n{icon} <b>{i + 1}.</b> <code>{Html.Escape(result.Address)}</code> ({t.ProxyRole(i == 0)})\n");
+            foreach (var step in result.Steps)
+            {
+                text.Append(step.Failure is { } failure
+                    ? $"    ❌ {t.ProxyStep(step.Step)}: {Html.Escape(failure.For(t))}\n"
+                    : $"    ✅ {t.ProxyStep(step.Step)}\n");
+            }
+
+            if (!connected)
+            {
+                text.Append("    ⏭ ").Append(t.ProxySkipped).Append('\n');
+            }
+        }
+
+        var working = results.Select((r, i) => (r, i)).FirstOrDefault(x => x.r.Works);
+        text.Append('\n').Append(working.r is null
+            ? "❌ " + t.ProxyNoneWorks
+            : working.i == 0
+                ? t.ProxyMainWorks
+                : t.ProxyReserveWorks(Html.Escape(working.r.Address)));
+        return new Card(text.ToString(), ProxyKeyboard(t));
+    }
+
+    /// <summary>A new release on GitHub (from the webhook): the changes after the previous release.</summary>
+    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes)
+    {
+        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n').Append(t.ReleaseHint);
+        if (notes is not null && notes.Changes.Count > 0)
+        {
+            AppendChanges(text, t, t.ChangesSince(notes.Since), notes.Changes);
+            if (notes.Omitted > 0)
+            {
+                text.Append('\n').Append(t.More(notes.Omitted));
+            }
+        }
+
+        return new Card(text.ToString());
+    }
 
     /// <summary>"Heading (N):" and the newest changes. Null: the release has no CHANGES.json.</summary>
     internal static void AppendChanges(StringBuilder text, Texts t, string heading, IReadOnlyList<Change>? changes)

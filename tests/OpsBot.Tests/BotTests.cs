@@ -1,12 +1,14 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using OpsBot.Chat;
 using OpsBot.Services;
 using Telegram.Bot;
 
@@ -18,9 +20,12 @@ public sealed class BotTests : IAsyncLifetime
     private const long Admin = 1001;
     private const long Stranger = 2002;
     private const string Secret = "test-secret";
+    private const string GitHubSecret = "github-secret-github-secret-github-secret";
+    private const string GitHubRepository = "AndriiZ/ops-bot";
 
     private readonly HostLayout host = new();
     private readonly FakeTelegram telegram = new();
+    private readonly FakeProxyCheck proxyCheck = new();
     private WebApplicationFactory<Program> factory = null!;
     private HttpClient client = null!;
 
@@ -36,6 +41,8 @@ public sealed class BotTests : IAsyncLifetime
             builder.UseSetting("Bot:WebhookSecret", Secret);
             builder.UseSetting("Bot:AdminIds:0", Admin.ToString());
             builder.UseSetting("Ops:MonitorInterval", "01:00:00");
+            builder.UseSetting("GitHub:WebhookSecret", GitHubSecret);
+            builder.UseSetting("GitHub:Repository", GitHubRepository);
             foreach (var (key, value) in host.Settings)
             {
                 builder.UseSetting(key, value);
@@ -45,6 +52,7 @@ public sealed class BotTests : IAsyncLifetime
             {
                 services.AddSingleton<ITelegramBotClient>(new TelegramBotClient("123456:TEST", new HttpClient(telegram)));
                 services.AddSingleton<ISystemCommands>(new FakeSystem());
+                services.AddSingleton<IProxyCheck>(proxyCheck);
                 services.AddHttpClient(ServiceInspector.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new FakeHealth("1.0.0.11"));
             });
         });
@@ -78,9 +86,149 @@ public sealed class BotTests : IAsyncLifetime
         Assert.Contains($"<code>{Stranger}</code>", answer.Text);
 
         await SendAsync(Message(Stranger, "/status"));
+        await SendAsync(Message(Stranger, "/proxy"));
         await SendAsync(Callback(Stranger, "D:demo:1.0.0.12"));
+        await SendAsync(Callback(Stranger, "px:run"));
         await telegram.WaitAsync("answerCallbackQuery");
         Assert.Empty(Directory.GetFiles(host.Requests));
+        Assert.Empty(proxyCheck.Starts);
+    }
+
+    [Fact]
+    public async Task TheStart_SendsTheMenuAndTheOverview()
+    {
+        await SendAsync(Message(Admin, "/start"));
+        var menu = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("Основні команди", menu.Text);
+        Assert.Equal(["📊 Стан сервісів", "🌐 Перевірити проксі", "❓ Довідка", "⋯ Інші команди"], Buttons(menu, "keyboard"));
+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
+        Assert.Contains("1001", File.ReadAllText(Path.Combine(host.State, "menu-versions.json")));
+    }
+
+    [Fact]
+    public async Task AMenuButton_RunsTheCommand()
+    {
+        await SendAsync(Message(Admin, "📊 Стан сервісів"));
+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
+        await telegram.WaitAsync("sendMessage");
+
+        await SendAsync(Message(Admin, "⋯ Інші команди"));
+        var more = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("Інші команди", more.Text);
+        Assert.Equal(["🌐 English"], Buttons(more, "inline_keyboard"));
+        Assert.Contains("\"callback_data\":\"cmd:lang\"", more.Body);
+
+        // The labels of the buttons change with the language.
+        await SendAsync(Callback(Admin, "cmd:lang"));
+        var menu = await telegram.WaitAsync("sendMessage");
+        Assert.Equal(["📊 Services", "🌐 Check the proxies", "❓ Help", "⋯ More"], Buttons(menu, "keyboard"));
+        Assert.Contains("<b>Services</b>", (await telegram.WaitAsync("sendMessage")).Text);
+
+        // The button of the other language works too.
+        await SendAsync(Message(Admin, "❓ Довідка"));
+        Assert.Contains("/proxy", (await telegram.WaitAsync("sendMessage")).Text);
+    }
+
+    [Fact]
+    public async Task TheMenu_IsSentOnlyOnce()
+    {
+        await SendAsync(Message(Admin, "/status"));
+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
+        Assert.Contains("Основні команди", (await telegram.WaitAsync("sendMessage")).Text);
+
+        await SendAsync(Message(Admin, "/status"));
+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
+        await Task.Delay(300, Token);
+        Assert.Equal(3, telegram.Count("sendMessage"));
+    }
+
+    [Fact]
+    public async Task TheProxyCheck_StartsFromTheCommandAndTheButton()
+    {
+        await SendAsync(Message(Admin, "/proxy"));
+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("sendMessage")).Text);
+        await telegram.WaitAsync("sendMessage");
+        await UntilAsync(() => proxyCheck.Starts.Count == 1);
+        Assert.Equal((Admin, 9, Language.Uk), Assert.Single(proxyCheck.Starts));
+
+        // The button "Check again" starts the check in the same message.
+        await SendAsync(Callback(Admin, "px:run"));
+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("editMessageText")).Text);
+        await telegram.WaitAsync("answerCallbackQuery");
+        Assert.Equal((Admin, 7, Language.Uk), proxyCheck.Starts.Last());
+
+        // Only one check at a time.
+        proxyCheck.IsRunning = true;
+        await SendAsync(Callback(Admin, "px:run"));
+        Assert.Equal("Перевірка вже йде. Дочекайтеся результату.", (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
+        Assert.Equal(2, proxyCheck.Starts.Count);
+
+        // The command during a check.
+        await SendAsync(Message(Admin, "/proxy"));
+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("sendMessage")).Text);
+        Assert.Contains("Перевірка вже йде", (await telegram.WaitAsync("editMessageText")).Text);
+    }
+
+    [Fact]
+    public async Task APublishedRelease_IsAnnouncedOnce()
+    {
+        using (var first = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        }
+
+        var announcement = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("🆕 Готова нова збірка <b>AndriiZ/ops-bot</b> v1.0.0.13 (<code>0123456789ab</code>).", announcement.Text);
+        Assert.Contains("<b>Зміни після v1.0.0.12</b> (2):\n• Перша зміна\n• Друга зміна", announcement.Text);
+
+        // GitHub can send the same event again.
+        using (var again = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
+        {
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        }
+
+        await Task.Delay(300, Token);
+        Assert.Equal(1, telegram.Count("sendMessage"));
+    }
+
+    [Fact]
+    public async Task TheAnnouncement_InTheLanguageOfTheAdministrator()
+    {
+        await SendAsync(Message(Admin, "/status", "en"));
+        await telegram.WaitAsync("sendMessage");
+        await telegram.WaitAsync("sendMessage");
+
+        using var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var announcement = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("🆕 A new build is ready: <b>AndriiZ/ops-bot</b> v1.0.0.13", announcement.Text);
+        Assert.Contains("<b>Changes since v1.0.0.12</b> (2):\n• First change\n• Second change", announcement.Text);
+    }
+
+    [Fact]
+    public async Task TheGitHubWebhook_NeedsTheSignature()
+    {
+        using var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13"), secret: "wrong-secret-wrong-secret-wrong-secret");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        await Task.Delay(300, Token);
+        Assert.Equal(0, telegram.Count("sendMessage"));
+    }
+
+    [Theory]
+    [InlineData("ping", "v1.0.0.13", "published", false, GitHubRepository)]
+    [InlineData("release", "build-9", "published", false, GitHubRepository)]
+    [InlineData("release", "v1.0.0.13", "deleted", false, GitHubRepository)]
+    [InlineData("release", "v1.0.0.13", "published", true, GitHubRepository)]
+    [InlineData("release", "v1.0.0.13", "published", false, "other/repo")]
+    public async Task TheGitHubWebhook_IgnoresOtherEvents(string eventName, string tag, string action, bool draft, string repository)
+    {
+        using var response = await PostGitHubAsync(eventName, ReleaseJson(tag, action, draft, repository));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Task.Delay(300, Token);
+        Assert.Equal(0, telegram.Count("sendMessage"));
     }
 
     [Fact]
@@ -166,6 +314,49 @@ public sealed class BotTests : IAsyncLifetime
         Assert.Empty(Directory.GetFiles(host.Requests));
     }
 
+    private async Task<HttpResponseMessage> PostGitHubAsync(string eventName, string json, string secret = GitHubSecret)
+    {
+        var body = Encoding.UTF8.GetBytes(json);
+        var signature = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/github/webhook") { Content = new ByteArrayContent(body) };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.Add("X-GitHub-Event", eventName);
+        request.Headers.Add("X-Hub-Signature-256", signature);
+        return await client.SendAsync(request, Token);
+    }
+
+    private static string ReleaseJson(string tag, string action = "published", bool draft = false, string repository = GitHubRepository) =>
+        $$"""
+        {
+          "action": "{{action}}",
+          "release": {
+            "tag_name": "{{tag}}",
+            "target_commitish": "0123456789abcdef0123456789abcdef01234567",
+            "draft": {{(draft ? "true" : "false")}},
+            "body": "Commit 0123456789abcdef0123456789abcdef01234567.\n\nChanges since v1.0.0.12:\n- 🇺🇦 Перша зміна 🇬🇧 First change\n- 🇺🇦 Друга зміна 🇬🇧 Second change"
+          },
+          "repository": { "full_name": "{{repository}}" }
+        }
+        """;
+
+    /// <summary>The texts of the buttons: "keyboard" is the menu under the input field, "inline_keyboard" the buttons of a message.</summary>
+    private static string[] Buttons(Call call, string kind) =>
+    [
+        .. call.Json.GetProperty("reply_markup").GetProperty(kind).EnumerateArray()
+            .SelectMany(row => row.EnumerateArray())
+            .Select(button => button.GetProperty("text").GetString()!),
+    ];
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 100 && !condition(); i++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition());
+    }
+
     private async Task SendAsync(string update)
     {
         using var content = new StringContent(update, Encoding.UTF8, "application/json");
@@ -194,6 +385,8 @@ public sealed class BotTests : IAsyncLifetime
     private sealed class FakeTelegram : HttpMessageHandler
     {
         private readonly ConcurrentQueue<Call> calls = new();
+
+        public int Count(string method) => calls.Count(c => c.Method == method);
 
         public async Task<Call> WaitAsync(string method)
         {
@@ -238,6 +431,25 @@ public sealed class BotTests : IAsyncLifetime
         public string Text => Json.TryGetProperty("text", out var text) ? text.GetString()! : "";
 
         public bool Taken { get; set; }
+    }
+
+    /// <summary>Keeps the starts of the proxy check instead of a check in the background.</summary>
+    private sealed class FakeProxyCheck : IProxyCheck
+    {
+        public List<(long ChatId, int MessageId, Language Language)> Starts { get; } = [];
+
+        public bool IsRunning { get; set; }
+
+        public bool TryStart(long chatId, int messageId, Language language)
+        {
+            if (IsRunning)
+            {
+                return false;
+            }
+
+            Starts.Add((chatId, messageId, language));
+            return true;
+        }
     }
 
     private sealed class FakeSystem : ISystemCommands

@@ -1,3 +1,5 @@
+using OpsBot.Networking;
+
 namespace OpsBot;
 
 /// <summary>The settings of Telegram (section <c>Bot</c>).</summary>
@@ -55,4 +57,67 @@ public sealed class OpsOptions
 
     /// <summary>A request without a result after this time is lost (ops-runner stops a deploy after 30 minutes).</summary>
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(40);
+}
+
+/// <summary>
+/// The check of the bot from outside (section <c>Reachability</c>, <see cref="Chat.ReachabilityMonitor"/>). The request goes through a proxy
+/// on another server, thus it examines all the path: DNS, the public address, the firewall, nginx and the application.
+/// Without a proxy, the check is off: a request from the host to its own address does not show the problems outside.
+/// </summary>
+public sealed class ReachabilityOptions
+{
+    public const string Section = "Reachability";
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The public address to examine. Empty: <c>Bot:WebhookUrl</c>.</summary>
+    public string? Url { get; set; }
+
+    /// <summary>The main proxy, for example <c>socks5://10.147.17.1:1080</c>.</summary>
+    public string? Proxy { get; set; }
+
+    public string? ProxyUsername { get; set; }
+
+    public string? ProxyPassword { get; set; }
+
+    /// <summary>The reserve proxies, in the order of priority after <see cref="Proxy"/>. The check goes through the first proxy that works.</summary>
+    public List<ProxyEndpoint> Proxies { get; set; } = [];
+
+    /// <summary>All the proxies in the order of priority: <see cref="Proxy"/> first, then <see cref="Proxies"/>.</summary>
+    public IReadOnlyList<ProxyEndpoint> AllProxies() => ProxyEndpoint.Merge(Proxy, ProxyUsername, ProxyPassword, Proxies);
+
+    public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>The number of failed checks one after another before the message. One failure can be a short network problem.</summary>
+    public int FailuresBeforeAlert { get; set; } = 2;
+
+    /// <summary>While the bot stays unavailable, the message comes again after this period.</summary>
+    public TimeSpan RepeatAlertAfter { get; set; } = TimeSpan.FromHours(3);
+
+    /// <summary>
+    /// After this number of failures of one proxy in <see cref="ProxyFailureWindow"/>, the administrators get a message.
+    /// The check goes through the next proxy. If no proxy works, the bot check stops until a proxy works again.
+    /// </summary>
+    public int ProxyFailuresBeforeAlert { get; set; } = 2;
+
+    public TimeSpan ProxyFailureWindow { get; set; } = TimeSpan.FromHours(3);
+
+    public bool IsActive => Enabled && !string.IsNullOrWhiteSpace(Url) && AllProxies().Count > 0;
+}
+
+/// <summary>
+/// The GitHub webhook (section <c>GitHub</c>, <c>POST /github/webhook</c>): when GitHub Actions publishes a release, the bot tells
+/// the administrators. The bot token stays on the host; GitHub keeps only the webhook secret.
+/// </summary>
+public sealed class GitHubOptions
+{
+    public const string Section = "GitHub";
+
+    /// <summary>The secret of the repository webhook (the HMAC-SHA256 signature). Empty: the endpoint is off.</summary>
+    public string WebhookSecret { get; set; } = "";
+
+    /// <summary>owner/repo. If it has a value, the bot ignores the events of other repositories.</summary>
+    public string Repository { get; set; } = "";
 }

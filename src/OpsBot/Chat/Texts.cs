@@ -1,4 +1,5 @@
 using System.Globalization;
+using OpsBot.Networking;
 using OpsBot.Services;
 
 namespace OpsBot.Chat;
@@ -50,8 +51,126 @@ internal sealed class Texts
     public string NoAccessShort => T("⛔ Немає доступу", "⛔ No access");
 
     public string Help => T(
-        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/help — довідка",
-        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/help — help");
+        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
+        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
+
+    // The command menu.
+    public string CommandProxy => T("Перевірити проксі", "Check the proxies");
+    public string MenuStatus => T("📊 Стан сервісів", "📊 Services");
+    public string MenuProxy => T("🌐 Перевірити проксі", "🌐 Check the proxies");
+    public string MenuHelp => T("❓ Довідка", "❓ Help");
+    public string MoreButton => T("⋯ Інші команди", "⋯ More");
+    public string MoreTitle => T("⋯ <b>Інші команди</b>", "⋯ <b>More</b>");
+    public string MenuShown => T(
+        "⌨️ Основні команди — на кнопках під полем введення. Решта — за кнопкою «Інші команди».",
+        "⌨️ The main commands are on the buttons under the input field. The rest are behind the button “More”.");
+
+    // The check of the bot from outside through the proxies (/proxy).
+    public string RunAgain => T("🔄 Перевірити ще раз", "🔄 Check again");
+    public string ProxyChecking => T("⏳ Перевіряю проксі… Результат з'явиться в цьому повідомленні (до хвилини).", "⏳ Checking the proxies… The result appears in this message (up to a minute).");
+    public string ProxyCheckRunning => T("Перевірка вже йде. Дочекайтеся результату.", "A check is already running. Wait for the result.");
+    public string ProxyCheckFailed(string reason) => T($"⚠️ Перевірка проксі завершилась з помилкою: {reason}", $"⚠️ The check of the proxies ended with an error: {reason}");
+    public string NoProxies => T(
+        "🌐 <b>Проксі не налаштовано</b> (<code>Reachability:Proxy</code>, <code>Reachability:Proxies</code>).\nПеревірка доступності бота ззовні вимкнена.",
+        "🌐 <b>No proxy is set</b> (<code>Reachability:Proxy</code>, <code>Reachability:Proxies</code>).\nThe check of the bot from outside is off.");
+    public string ProxyTitle => T("🌐 <b>Перевірка проксі</b>", "🌐 <b>Check of the proxies</b>");
+    public string ProxyRole(bool main) => main ? T("головний", "main") : T("резервний", "reserve");
+    public string ProxyStep(ProxyCheckStep step) => step == ProxyCheckStep.Connect
+        ? T("з'єднання й вхід", "connection and login")
+        : T("бот ззовні (вебхук)", "the bot from outside (webhook)");
+    public string ProxySkipped => T("Інші перевірки пропущено.", "The other checks are skipped.");
+    public string ProxyNoneWorks => T(
+        "Жоден проксі не працює повністю: перевірка доступності бота ззовні може не працювати.",
+        "No proxy works fully: the check of the bot from outside may not work.");
+    public string ProxyMainWorks => T(
+        "Перевірка доступності бота йде через головний проксі.",
+        "The check of the bot from outside goes through the main proxy.");
+    public string ProxyReserveWorks(string address) => T(
+        $"Головний проксі не працює повністю: перевірка доступності бота йде через резервний ({address}).",
+        $"The main proxy does not work fully: the check of the bot from outside goes through the reserve proxy ({address}).");
+
+    // The messages of the check from outside (ReachabilityMonitor).
+    public string BotReachableAgain(string down) => T(
+        $"✅ Бот знову доступний ззовні. Був недоступний приблизно {down}.",
+        $"✅ The bot is available from outside again. It was unavailable for about {down}.");
+    public string BotUnreachable(string down, string url, string reason, string proxy) => T(
+        $"🚨 <b>Бот недоступний ззовні</b> ({down}): Telegram не може доставити йому повідомлення.\nАдреса: {url}\nПричина: {reason} (перевірка через проксі {proxy})\n\n"
+        + "Перевірте на сервері: <code>systemctl status nginx</code>, <code>ss -ltnp | grep 443</code>.",
+        $"🚨 <b>The bot is not available from outside</b> ({down}): Telegram cannot deliver messages to it.\nAddress: {url}\nCause: {reason} (the check goes through the proxy {proxy})\n\n"
+        + "Check on the server: <code>systemctl status nginx</code>, <code>ss -ltnp | grep 443</code>.");
+    public string ProxyReachableAgain(string address, bool resumed) => T(
+        $"✅ Проксі {address} знову доступний." + (resumed ? " Перевірку доступності бота ззовні відновлено." : ""),
+        $"✅ The proxy {address} is available again." + (resumed ? " The check of the bot from outside works again." : ""));
+    public string ProxyUnreachable(string address, int count, string window, string reason, string? next) => T(
+        $"⚠️ <b>Проксі {address} недоступний</b> ({count} рази за {window}).\nПричина: {reason}\n\n"
+        + (next is null
+            ? "Жоден проксі не працює: перевірку доступності бота ззовні призупинено, доки якийсь проксі не запрацює. "
+            : $"Перевірка доступності бота йде через проксі {next}. ")
+        + "Перевірте на сервері з проксі: <code>systemctl status danted</code>, <code>zerotier-cli listnetworks</code>.",
+        $"⚠️ <b>The proxy {address} is not available</b> ({count} times in {window}).\nCause: {reason}\n\n"
+        + (next is null
+            ? "No proxy works: the check of the bot from outside is paused until a proxy works. "
+            : $"The check of the bot from outside goes through the proxy {next}. ")
+        + "Check on the server of the proxy: <code>systemctl status danted</code>, <code>zerotier-cli listnetworks</code>.");
+
+    /// <summary>A duration: «2 доби 5 год», «7 год 20 хв», «45 хв» (English: «2 d 5 h», «7 h 20 min», «45 min»).</summary>
+    /// <param name="duration">The duration.</param>
+    /// <param name="withMinutes">False: show «17 год» instead of «17 год 10 хв». The minutes stay when the duration is less than one hour.</param>
+    public string Duration(TimeSpan duration, bool withMinutes = true)
+    {
+        if (duration < TimeSpan.Zero)
+        {
+            duration = TimeSpan.Zero;
+        }
+
+        var days = (int)duration.TotalDays;
+        if (days > 0)
+        {
+            return duration.Hours > 0
+                ? T($"{days} {DaysWord(days)} {duration.Hours} год", $"{days} d {duration.Hours} h")
+                : T($"{days} {DaysWord(days)}", $"{days} d");
+        }
+
+        var hours = (int)duration.TotalHours;
+        if (hours > 0)
+        {
+            return withMinutes && duration.Minutes > 0
+                ? T($"{hours} год {duration.Minutes} хв", $"{hours} h {duration.Minutes} min")
+                : T($"{hours} год", $"{hours} h");
+        }
+
+        var minutes = Math.Max(duration.Minutes, 0);
+        return T($"{minutes} хв", $"{minutes} min");
+    }
+
+    /// <summary>The plural forms: 1 доба, 2-4 доби, 5 and more діб (11-14 also діб).</summary>
+    private static string DaysWord(int n)
+    {
+        if (n % 100 is >= 11 and <= 14)
+        {
+            return "діб";
+        }
+
+        return (n % 10) switch
+        {
+            1 => "доба",
+            2 or 3 or 4 => "доби",
+            _ => "діб",
+        };
+    }
+
+    // The announcement of a new build from the GitHub webhook.
+    public string ReleaseAnnounced(string repository, string tag, string? commit)
+    {
+        var at = commit is null ? "" : $" (<code>{commit}</code>)";
+        return T($"🆕 Готова нова збірка <b>{repository}</b> {tag}{at}.", $"🆕 A new build is ready: <b>{repository}</b> {tag}{at}.");
+    }
+
+    public string ReleaseHint => T(
+        "Покладіть артефакт у artifacts/ сервісу: після цього бот запропонує розгорнути.",
+        "Put the artifact in artifacts/ of the service: then the bot offers to deploy it.");
+
+    public string ChangesSince(string? since) => since is null ? T("Зміни", "Changes") : T($"Зміни після {since}", $"Changes since {since}");
 
     // The overview and the card.
     public string Services => T("Сервіси", "Services");

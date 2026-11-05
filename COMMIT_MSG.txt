@@ -1,12 +1,26 @@
-Publish the setup bundle in the release; nginx example in README
+Add the check from outside through proxies, the command menu and the release announcement
 
-The release job packs deploy/ and template/ (without build scripts and
-tests) as ops-bot-setup.tar.gz and attaches it to the release. The name
-has no version, so releases/latest/download/ops-bot-setup.tar.gz always
-points to the latest one. A host takes it with curl and needs no scp.
-README.md sections 5 and 10 and the header of setup.sh describe it.
-The reverse proxy example in README.md is for nginx now, not Caddy.
+Ported from tg-osbb and adapted to the Ukrainian and English texts of ops-bot.
 
-Change-uk: Пакет початкового розгортання ops-bot-setup.tar.gz у релізі: встановлення через curl без scp
-Change-en: Setup bundle ops-bot-setup.tar.gz in the release: install with curl, without scp
+- Reachability: every 5 minutes the bot sends a POST without the secret
+  token to its public webhook address through a proxy on another server
+  (401 means the path works). The administrators get an alert after two
+  failures and a message at recovery. Reserve proxies with failover; a
+  failure of a proxy is not a failure of the bot. ProxyProbe, ProxyChecker,
+  ProxyFailoverHandler, ReachabilityMonitor.
+- /proxy and the button px:run show the result for each proxy.
+- Menu: the persistent buttons under the input field (Services, Check the
+  proxies, Help, More) with the version kept in data/state/menu-versions.json;
+  the commands of the blue Menu button include /proxy.
+- POST /github/webhook (event Releases, HMAC-SHA256) announces a new release
+  v<VERSION> to each administrator with the changes after the previous one.
+  The workflow writes the release notes as "- <uk flag> uk <en flag> en".
+  setup.sh generates GitHub:WebhookSecret; README.md sections 5, 7, 8, 10.
+
+Change-uk: Перевірка доступності бота ззовні через проксі (резервні проксі, сповіщення про збій і відновлення) та команда /proxy
+Change-uk: Меню з кнопками під полем введення («Стан сервісів», «Перевірити проксі», «Довідка», «Інші команди»)
+Change-uk: Сповіщення про новий реліз на GitHub зі списком змін (вебхук /github/webhook)
+Change-en: Check of the bot from outside through proxies (reserve proxies, alerts on failure and recovery) and the /proxy command
+Change-en: Menu with the buttons under the input field (Services, Check the proxies, Help, More)
+Change-en: Announcement of a new GitHub release with the list of changes (the /github/webhook webhook)
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

@@ -28,10 +28,14 @@ chmod 644 "$ROOT/configs/services"
 config=$ROOT/configs/appsettings.Production.json
 if [[ ! -f $config ]]; then
     secret=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
-    sed "s/GENERATED-BY-SETUP/$secret/" "$here/appsettings.Production.example.json" > "$config"
+    # The secret of the GitHub webhook: 64 hex characters, the same as "openssl rand -hex 32".
+    github_secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    sed -e "s/GENERATED-BY-SETUP/$secret/" -e "s/GITHUB-SECRET-BY-SETUP/$github_secret/" \
+        "$here/appsettings.Production.example.json" > "$config"
     chown root:ops-bot "$config"
     chmod 640 "$config"
     echo "Створено $config: заповніть Token, WebhookUrl і AdminIds."
+    echo "GitHub:WebhookSecret згенеровано; його вставляють у Secret вебхука репозиторію (README.md §10)."
 fi
 
 install -m 644 -o root -g root "$here/systemd/ops-runner.path" "$here/systemd/ops-runner.service" /etc/systemd/system/

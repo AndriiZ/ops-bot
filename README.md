@@ -158,6 +158,16 @@ Co-Authored-By: …
            proxy_set_header X-Forwarded-Proto $scheme;
        }
 
+       # Сповіщення GitHub про новий реліз (§10). Без GitHub:WebhookSecret застосунок відповідає 404.
+       location = /github/webhook {
+           limit_except POST { deny all; }
+           client_max_body_size 1m;
+           proxy_pass http://127.0.0.1:8095;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+       }
+
        location / {
            return 404;
        }
@@ -198,11 +208,35 @@ Co-Authored-By: …
 - **Після** — результат усім адміністраторам: що сталося, причина помилки з деталями, ті самі зміни («Зміни» / «Не розгорнуто» / «Скасовано»), журнал сервісу після невдалого старту.
 - Моніторинг щохвилини: 🔴 після 3 невдалих перевірок поспіль, 🟢 після відновлення, 📦 новий артефакт зі списком змін і кнопкою розгортання.
 - Мова — українська чи англійська: спершу з налаштувань Telegram, далі кнопка «🌐».
+- **Меню** (кнопки під полем введення, за зразком tg-osbb): «📊 Стан сервісів», «🌐 Перевірити проксі», «❓ Довідка» і «⋯ Інші команди» (там «🌐» — мова). Кнопку бот надсилає після `/start`, а також один раз після оновлення меню (`CommandMenu.Version`; версію кожного адміністратора зберігає `data/state/menu-versions.json`). Після зміни мови кнопки надсилаються знову, бо їхні написи залежать від мови. Синя кнопка «Меню» Telegram показує `/status`, `/proxy`, `/help`.
+- `/proxy` (кнопка «🌐 Перевірити проксі») — перевірка доступності бота ззовні через проксі (нижче).
+- 🆕 Сповіщення про новий реліз на GitHub (§10).
+
+### Перевірка доступності ззовні через проксі
+
+Telegram не повідомляє бота, що вебхук не працює (наприклад, nginx не запустився після перезавантаження хоста): бот сам звертається до Telegram і працює як завжди. Тому раз на 5 хвилин бот надсилає `POST` без секретного заголовка на свою публічну адресу (`Bot:WebhookUrl`) **через проксі на іншому сервері**. Відповідь `401` — увесь шлях працює (DNS, адреса, файрвол, nginx, застосунок). Після 2 невдалих перевірок поспіль адміністратори отримують 🚨, після відновлення — ✅. Без проксі перевірку вимкнено: запит з хоста на власну адресу не показує проблем ззовні.
+
+```json
+"Reachability": {
+  "Enabled": true,
+  "Url": null,
+  "Proxy": "socks5://10.147.17.1:1080",
+  "ProxyUsername": null,
+  "ProxyPassword": null,
+  "Proxies": [ { "Url": "socks5://10.147.17.2:1080", "Username": null, "Password": null } ]
+}
+```
+
+- `Url` — адреса для перевірки; порожньо — `Bot:WebhookUrl`. `Proxy` — головний проксі (`socks5`, `socks4`, `http`, `https`), `Proxies` — резервні за порядком пріоритету.
+- Перед кожною перевіркою бот перевіряє всі проксі (з'єднання й вхід SOCKS5). Збій проксі — не збій бота: перевірка йде через перший працюючий проксі; після 2 збоїв одного проксі за 3 години адміністратори отримують ⚠️; коли жоден проксі не працює, перевірку бота призупинено до відновлення проксі.
+- `/proxy` показує результат для кожного проксі: з'єднання й вхід та запит до бота ззовні саме через цей проксі. Кнопка «🔄 Перевірити ще раз» повторює перевірку в тому самому повідомленні. Одночасно йде одна перевірка.
+- Інтервал, час очікування й пороги — `Reachability:Interval`, `Timeout`, `FailuresBeforeAlert`, `RepeatAlertAfter`, `ProxyFailuresBeforeAlert`, `ProxyFailureWindow`.
+- Бот працює без доступу до проксі, якщо `Reachability` не налаштовано: монітор просто вимкнено.
 
 ## 8. Безпека
 
 - Бот працює від `ops-bot` без root: читає `/opt`, пише лише `/opt/ops-bot/data`. Розгортання виконує `ops-runner` (root) за файлом запиту, який перевіряє суворо; список сервісів (`configs/services`) належить root.
-- Webhook перевіряє `X-Telegram-Bot-Api-Secret-Token`; назовні відкрито лише `POST /telegram/webhook`. Керують лише `Bot:AdminIds` у приватному чаті.
+- Webhook перевіряє `X-Telegram-Bot-Api-Secret-Token`; назовні відкрито лише `POST /telegram/webhook` і `POST /github/webhook` (HMAC-SHA256 підпис `X-Hub-Signature-256`; без `GitHub:WebhookSecret` — 404). Керують лише `Bot:AdminIds` у приватному чаті.
 - Секрети сервісів лише в `configs/` з правами `640`; релізи без секретів, читаються всіма (бот читає `CHANGES.json`).
 
 ## 9. Розробка
@@ -223,7 +257,7 @@ sudo bash template/tests/deploy.test.sh
 
 - `build` — `deploy/build.sh` (тести, `dotnet publish`, `VERSION`, `CHANGES.json`); артефакт зберігається як артефакт запуску на 30 днів.
 - `deploy-scripts` — `template/tests/deploy.test.sh` від root.
-- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz`, `.sha256` і `ops-bot-setup.tar.gz`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
+- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz`, `.sha256` і `ops-bot-setup.tar.gz`. Опис релізу — зміни після попереднього релізу з `CHANGES.json`, по рядку на зміну: `- 🇺🇦 <uk> 🇬🇧 <en>` (заголовок `Changes since v1.0.0.6:`). Бот читає цей формат ([ReleaseNotes.cs](src/OpsBot/Services/ReleaseNotes.cs)), тому не міняйте його в одному місці. Ручний запуск релізу не створює.
 
 **`ops-bot-setup.tar.gz`** — пакет для першого встановлення на хості: `deploy/` (без `build.sh` і `build.ps1`) і `template/` (без `tests/`). Назва без версії, тому посилання `https://github.com/AndriiZ/ops-bot/releases/latest/download/ops-bot-setup.tar.gz` завжди веде на найновіший реліз. Розпакувати його в `ops-bot-setup/` і виконати `deploy/setup.sh` (§5, крок 2); пакет містить і `fetch-release.sh`.
 
@@ -249,3 +283,21 @@ sudo bash template/tests/deploy.test.sh
 3. **Приватний репозиторій:** скрипт не працюватиме без токена. Завантажити файли на машині власника (`gh release download v<VERSION> --repo owner/repo`) і скопіювати за п. 2.
 
 Лише `.tar.gz` і `.sha256` з релізу потрібні боту. Збірка на машині власника (`build.sh`, `build.ps1`) лишається запасним шляхом, наприклад для `linux-arm64` чи перевірки до пушу.
+
+### Сповіщення про нову збірку
+
+Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Подія не завантажує й не розгортає артефакт: покладіть його в `artifacts/` сервісу (`fetch-release.sh`), і бот запропонує розгорнути (📦).
+
+Налаштування (необов'язкове; без секрету кінцева точка відповідає 404):
+
+1. Секрет: `deploy/setup.sh` генерує `GitHub:WebhookSecret` у новій конфігурації. У вже встановленій конфігурації додайте секцію `GitHub` самі (секрет — не коротший за 32 символи):
+   ```bash
+   openssl rand -hex 32
+   ```
+   ```json
+   "GitHub": { "WebhookSecret": "<секрет>", "Repository": "AndriiZ/ops-bot" }
+   ```
+   `Repository` (`owner/repo`) — події інших репозиторіїв ігноруються; порожньо — приймаються всі. Потім `sudo systemctl restart ops-bot`.
+2. nginx пропускає `POST /github/webhook` (приклад — §5, крок 4).
+3. У репозиторії GitHub: Settings → Webhooks → Add webhook. Payload URL `https://<домен бота>/github/webhook`, Content type `application/json`, Secret — той самий, «Let me select individual events» → лише **Releases**.
+4. Перевірка: після додавання GitHub надсилає `ping` (бот відповідає 200); вкладка Recent Deliveries показує відповіді.
