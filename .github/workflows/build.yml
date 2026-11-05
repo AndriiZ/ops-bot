@@ -59,16 +59,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: ops-bot-artifact
           path: artifacts
+      - name: Pack the setup bundle
+        # The first install on a host: curl the bundle, unpack it and run deploy/setup.sh (README.md §10).
+        # The name has no version: releases/latest/download/ops-bot-setup.tar.gz always points to the latest release.
+        run: tar -czf artifacts/ops-bot-setup.tar.gz --exclude='deploy/build.*' --exclude='template/tests' deploy template
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          file=$(ls artifacts/*.tar.gz)
+          file=$(ls artifacts/ops-bot-[0-9]*.tar.gz)
+          setup=artifacts/ops-bot-setup.tar.gz
           version=$(basename "$file" .tar.gz)
           tag=v${version#ops-bot-}
           # The notes are the English texts of CHANGES.json.
@@ -76,7 +82,7 @@ jobs:
           [[ -s notes.md ]] || echo "No changes." > notes.md
           # A second run for the same commit replaces the files of the release.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$file" "$file.sha256" --clobber
+            gh release upload "$tag" "$file" "$file.sha256" "$setup" --clobber
           else
-            gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md
+            gh release create "$tag" "$file" "$file.sha256" "$setup" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md
           fi

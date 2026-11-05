@@ -2,6 +2,10 @@
 # The first setup of ops-bot on a host (README.md §5). Copy deploy/ and template/ to the host and run as root:
 #   scp -r deploy template HOST:ops-bot-setup/
 #   ssh -t HOST sudo bash ops-bot-setup/deploy/setup.sh
+# Without scp, take the bundle ops-bot-setup.tar.gz from the GitHub release (README.md §10):
+#   mkdir -p ops-bot-setup
+#   curl -fsSL https://github.com/AndriiZ/ops-bot/releases/latest/download/ops-bot-setup.tar.gz | tar -xz -C ops-bot-setup
+#   sudo bash ops-bot-setup/deploy/setup.sh
 # The script makes /opt/ops-bot by the standard of services, the configuration with a new webhook secret,
 # ops-runner (root) and its units. A second run keeps the configuration and the data.
 set -euo pipefail

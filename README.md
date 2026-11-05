@@ -122,7 +122,17 @@ Co-Authored-By: …
 ## 5. Встановлення бота
 
 1. Створити бота в @BotFather, зберегти токен.
-2. Скопіювати на хост і виконати setup:
+2. Отримати файли встановлення на хості й виконати setup. Найпростіше — пакет `ops-bot-setup.tar.gz` з релізу GitHub (§10), без scp; на хості, від звичайного користувача:
+   ```bash
+   mkdir -p ops-bot-setup
+   ```
+   ```bash
+   curl -fsSL https://github.com/AndriiZ/ops-bot/releases/latest/download/ops-bot-setup.tar.gz | tar -xz -C ops-bot-setup
+   ```
+   ```bash
+   sudo bash ops-bot-setup/deploy/setup.sh
+   ```
+   Той самий результат дає копія з клона репозиторію на машині власника:
    ```bash
    scp -r deploy template HOST:ops-bot-setup/
    ```
@@ -130,13 +140,27 @@ Co-Authored-By: …
    ssh -t HOST sudo bash ops-bot-setup/deploy/setup.sh
    ```
 3. Заповнити `/opt/ops-bot/configs/appsettings.Production.json`: `Bot:Token`, `Bot:WebhookUrl` (публічна HTTPS-адреса), `Bot:AdminIds`. `WebhookSecret` setup генерує сам. Свій Telegram ID бот покаже на `/start`, поки ID немає в `AdminIds`. Якщо хост не бачить api.telegram.org, задати `Bot:Proxy` (`socks5://…`).
-4. Реверс-проксі з TLS пропускає назовні лише `POST /telegram/webhook` на `127.0.0.1:8095`. Приклад для Caddy:
-   ```
-   ops.example.com {
-       handle /telegram/webhook {
-           reverse_proxy 127.0.0.1:8095
+4. Реверс-проксі з TLS пропускає назовні лише `POST /telegram/webhook` на `127.0.0.1:8095`. Приклад для nginx (`/etc/nginx/sites-available/ops-bot`, потім `sudo ln -s` у `sites-enabled`, `sudo nginx -t && sudo systemctl reload nginx`). Telegram приймає webhook лише з валідним сертифікатом і лише на портах 443, 80, 88, 8443:
+   ```nginx
+   server {
+       listen 443 ssl;
+       http2 on;
+       server_name ops.example.com;
+
+       ssl_certificate     /etc/letsencrypt/live/ops.example.com/fullchain.pem;
+       ssl_certificate_key /etc/letsencrypt/live/ops.example.com/privkey.pem;
+
+       location = /telegram/webhook {
+           limit_except POST { deny all; }
+           proxy_pass http://127.0.0.1:8095;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
        }
-       respond 404
+
+       location / {
+           return 404;
+       }
    }
    ```
 5. Взяти артефакт — з релізу GitHub (§10) або зібрати самому.
@@ -199,7 +223,9 @@ sudo bash template/tests/deploy.test.sh
 
 - `build` — `deploy/build.sh` (тести, `dotnet publish`, `VERSION`, `CHANGES.json`); артефакт зберігається як артефакт запуску на 30 днів.
 - `deploy-scripts` — `template/tests/deploy.test.sh` від root.
-- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz` і `.sha256`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
+- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz`, `.sha256` і `ops-bot-setup.tar.gz`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
+
+**`ops-bot-setup.tar.gz`** — пакет для першого встановлення на хості: `deploy/` (без `build.sh` і `build.ps1`) і `template/` (без `tests/`). Назва без версії, тому посилання `https://github.com/AndriiZ/ops-bot/releases/latest/download/ops-bot-setup.tar.gz` завжди веде на найновіший реліз. Розпакувати його в `ops-bot-setup/` і виконати `deploy/setup.sh` (§5, крок 2); пакет містить і `fetch-release.sh`.
 
 ### Як взяти збірку з GitHub
 

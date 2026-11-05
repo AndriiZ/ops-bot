@@ -1,0 +1,12 @@
+Publish the setup bundle in the release; nginx example in README
+
+The release job packs deploy/ and template/ (without build scripts and
+tests) as ops-bot-setup.tar.gz and attaches it to the release. The name
+has no version, so releases/latest/download/ops-bot-setup.tar.gz always
+points to the latest one. A host takes it with curl and needs no scp.
+README.md sections 5 and 10 and the header of setup.sh describe it.
+The reverse proxy example in README.md is for nginx now, not Caddy.
+
+Change-uk: Пакет початкового розгортання ops-bot-setup.tar.gz у релізі: встановлення через curl без scp
+Change-en: Setup bundle ops-bot-setup.tar.gz in the release: install with curl, without scp
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
