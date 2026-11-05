@@ -18,7 +18,8 @@ internal sealed class BotHandler(
     DeployRequests requests,
     AdminLanguages languages,
     MenuVersions menus,
-    IProxyCheck proxies)
+    IProxyCheck proxies,
+    IHostStats stats)
 {
     private readonly TimeZoneInfo zone = FindZone(opsOptions.Value.TimeZone);
 
@@ -54,7 +55,7 @@ internal sealed class BotHandler(
         // A button of the command menu is a command, not a text: its text has no "/".
         var name = CommandMenu.TryGetCommand(text, out var menuCommand)
             ? menuCommand
-            : command switch { "/start" => "start", "/status" => "status", "/proxy" => "proxy", _ => "help" };
+            : command switch { "/start" => "start", "/status" => "status", "/stats" => "stats", "/proxy" => "proxy", _ => "help" };
         await RunCommandAsync(name, message.Chat.Id, user.Id, t, cancellationToken);
 
         // The buttons changed after the administrator got them (or the administrator never got them): the bot sends them once.
@@ -76,6 +77,9 @@ internal sealed class BotHandler(
             case "status":
                 await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
                 break;
+            case "stats":
+                await SendAsync(chatId, StatsCard(t), cancellationToken);
+                break;
             case "proxy":
                 await StartProxyCheckAsync(chatId, t, cancellationToken);
                 break;
@@ -94,6 +98,9 @@ internal sealed class BotHandler(
                 break;
         }
     }
+
+    /// <summary>The uptime of the server and of the bot, the free space of the disks.</summary>
+    private Card StatsCard(Texts t) => Cards.Stats(t, stats.ServerUptime(), stats.BotUptime(), AppVersion.Current, stats.Disks());
 
     /// <summary>The command buttons under the input field.</summary>
     private async Task SendMenuAsync(long chatId, long userId, Texts t, CancellationToken cancellationToken)
@@ -154,6 +161,9 @@ internal sealed class BotHandler(
                 await EditAsync(message, await OverviewAsync(t, cancellationToken), cancellationToken);
                 // The labels of the command buttons change with the language.
                 await SendMenuAsync(message.Chat.Id, query.From.Id, t, cancellationToken);
+                break;
+            case ["st"]:
+                await EditAsync(message, StatsCard(t), cancellationToken);
                 break;
             case ["px", "run"]:
                 notice = await RestartProxyCheckAsync(t, message, cancellationToken);

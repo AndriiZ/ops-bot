@@ -10,7 +10,7 @@ internal sealed record Card(string Text, InlineKeyboardMarkup? Keyboard = null);
 
 /// <summary>
 /// The messages of the bot. The callback data: "o" overview, "s:id" service, "d:id:v" and "D:id:v" deploy (ask, confirm),
-/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language, "px:run" the proxy check again,
+/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language, "px:run" the proxy check again, "st" the statistics again,
 /// "cmd:name" a command of the button «Інші команди». Telegram accepts up to 64 bytes.
 /// </summary>
 internal static class Cards
@@ -157,6 +157,25 @@ internal static class Cards
         new(t.JournalTitle(Html.Escape(service.Title)) + "\n" + (journal is null
             ? t.NoJournal
             : $"<pre>{Html.Escape(Html.Tail(journal.Trim(), 3500))}</pre>"));
+
+    /// <summary>The statistics of the host. The button "st" shows the new numbers in the same message.</summary>
+    public static Card Stats(Texts t, TimeSpan server, TimeSpan bot, string version, IReadOnlyList<DiskUsage> disks)
+    {
+        var text = new StringBuilder(t.StatsTitle).Append("\n\n")
+            .Append(t.ServerUptime(t.Duration(server))).Append('\n')
+            .Append(t.BotUptime(t.Duration(bot), Html.Escape(version)));
+        if (disks.Count == 0)
+        {
+            text.Append('\n').Append(t.NoDisks);
+        }
+
+        foreach (var disk in disks)
+        {
+            text.Append('\n').Append(t.DiskFree(Html.Escape(disk.Path), disk.Free, disk.Total));
+        }
+
+        return new Card(text.ToString(), new InlineKeyboardMarkup([[Button(t.Refresh, "st")]]));
+    }
 
     /// <summary>The button of the proxy check: "px:run" starts the check again in the same message.</summary>
     public static InlineKeyboardMarkup ProxyKeyboard(Texts t) => new(Button(t.RunAgain, "px:run"));

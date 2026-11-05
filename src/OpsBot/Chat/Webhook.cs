@@ -125,7 +125,7 @@ internal sealed partial class WebhookRegistrar(
                 foreach (var (t, code) in new[] { (Texts.Uk, (string?)null), (Texts.En, "en") })
                 {
                     await bot.SetMyCommands(
-                        [new BotCommand("status", t.CommandStatus), new BotCommand("proxy", t.CommandProxy), new BotCommand("help", t.CommandHelp)],
+                        [new BotCommand("status", t.CommandStatus), new BotCommand("stats", t.CommandStats), new BotCommand("proxy", t.CommandProxy), new BotCommand("help", t.CommandHelp)],
                         new BotCommandScopeAllPrivateChats(), code, stoppingToken);
                 }
 

@@ -1,21 +1,13 @@
-Add the button "Download the release" to the announcement from GitHub
+Add the button "Statistics": uptime of the server and of the bot, free space
 
-When a service has GITHUB_REPO=owner/repo in configs/service.env and the
-announced release is newer than the active version and its artifact is not
-in artifacts/, the announcement has the button f:<id>:<version>. The press
-writes the request "fetch <id> <VERSION>". ops-runner (root) downloads
-<id>-<VERSION>.tar.gz and .sha256 from the GitHub release v<VERSION> into
-artifacts/: through a temporary directory, with the checksum check, and with
-the .sha256 file last. The repository comes from service.env (only root can
-change it), never from the request. New result codes: no-repo, download,
-no-artifacts (Texts.Reason and README.md section 4).
+The command /stats and the menu button show the uptime of the server
+(/proc/uptime), the uptime of the bot (from the start of the process, with
+the version) and the free space of the file system of the services and of the
+root file system (one line when they are the same). The button "Refresh"
+changes the same message. The texts are in Ukrainian and in English. The
+menu version is 2, thus each administrator gets the new button once. The
+command is in the blue Menu button too.
 
-After a good download the administrators get the usual message about a new
-artifact with the changes and the button "Deploy". ReportedArtifacts keeps
-the reported artifacts for ServiceMonitor and ResultWatcher, so one artifact
-gives one message. A failure shows the cause. The new fetch tests run in
-template/tests/deploy.test.sh against a local server instead of GitHub.
-
-Change-uk: Кнопка «Завантажити реліз» у сповіщенні про реліз GitHub: ops-runner завантажує артефакт у artifacts/ сервісу (потрібен GITHUB_REPO у service.env)
-Change-en: The button "Download the release" in the GitHub release announcement: ops-runner downloads the artifact into artifacts/ of the service (GITHUB_REPO in service.env is necessary)
+Change-uk: Кнопка «Статистика» (/stats): аптайм сервера й бота, вільне місце на дисках
+Change-en: The button "Statistics" (/stats): uptime of the server and of the bot, free space of the disks
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

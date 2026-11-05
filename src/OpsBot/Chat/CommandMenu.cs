@@ -13,11 +13,12 @@ internal static class CommandMenu
     public const string MoreCommand = "more";
 
     /// <summary>Increase it at each change of the buttons. The bot then sends the new buttons to each administrator once.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     private static readonly MenuItem[] Main =
     [
         new("status", t => t.MenuStatus),
+        new("stats", t => t.MenuStats),
         new("proxy", t => t.MenuProxy),
         new("help", t => t.MenuHelp),
     ];

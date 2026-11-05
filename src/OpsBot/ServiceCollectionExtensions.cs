@@ -43,6 +43,7 @@ public static partial class ServiceCollectionExtensions
         services.AddSingleton<ChangeReader>();
         services.AddSingleton<DeployRequests>();
         services.AddSingleton<ReportedArtifacts>();
+        services.AddSingleton<IHostStats, HostStats>();
         services.AddSingleton<AdminLanguages>();
         services.AddSingleton<MenuVersions>();
         services.AddSingleton<Notifier>();

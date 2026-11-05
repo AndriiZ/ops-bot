@@ -54,6 +54,7 @@ public sealed class BotTests : IAsyncLifetime
                 services.AddSingleton<ITelegramBotClient>(new TelegramBotClient("123456:TEST", new HttpClient(telegram)));
                 services.AddSingleton<ISystemCommands>(new FakeSystem());
                 services.AddSingleton<IProxyCheck>(proxyCheck);
+                services.AddSingleton<IHostStats>(new FakeHostStats());
                 services.AddHttpClient(ServiceInspector.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new FakeHealth("1.0.0.11"));
             });
         });
@@ -102,7 +103,7 @@ public sealed class BotTests : IAsyncLifetime
         await SendAsync(Message(Admin, "/start"));
         var menu = await telegram.WaitAsync("sendMessage");
         Assert.Contains("Основні команди", menu.Text);
-        Assert.Equal(["📊 Стан сервісів", "🌐 Перевірити проксі", "❓ Довідка", "⋯ Інші команди"], Buttons(menu, "keyboard"));
+        Assert.Equal(["📊 Стан сервісів", "📈 Статистика", "🌐 Перевірити проксі", "❓ Довідка", "⋯ Інші команди"], Buttons(menu, "keyboard"));
         Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
         Assert.Contains("1001", File.ReadAllText(Path.Combine(host.State, "menu-versions.json")));
     }
@@ -123,7 +124,7 @@ public sealed class BotTests : IAsyncLifetime
         // The labels of the buttons change with the language.
         await SendAsync(Callback(Admin, "cmd:lang"));
         var menu = await telegram.WaitAsync("sendMessage");
-        Assert.Equal(["📊 Services", "🌐 Check the proxies", "❓ Help", "⋯ More"], Buttons(menu, "keyboard"));
+        Assert.Equal(["📊 Services", "📈 Statistics", "🌐 Check the proxies", "❓ Help", "⋯ More"], Buttons(menu, "keyboard"));
         Assert.Contains("<b>Services</b>", (await telegram.WaitAsync("sendMessage")).Text);
 
         // The button of the other language works too.
@@ -142,6 +143,35 @@ public sealed class BotTests : IAsyncLifetime
         Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
         await Task.Delay(300, Token);
         Assert.Equal(3, telegram.Count("sendMessage"));
+    }
+
+    [Fact]
+    public async Task TheStatistics_ShowTheUptimeAndTheFreeSpace()
+    {
+        // The menu button, in the language of the administrator.
+        await SendAsync(Message(Admin, "📈 Статистика"));
+        var card = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("📈 <b>Статистика</b>", card.Text);
+        Assert.Contains("🖥 Сервер працює: 12 діб 3 год", card.Text);
+        Assert.Contains($"🤖 Бот працює: 2 год 5 хв (версія {AppVersion.Current})", card.Text);
+        Assert.Contains("💾 Диск <code>/opt</code>: вільно 23.4 ГБ із 50.0 ГБ (46%)", card.Text);
+        Assert.Contains("💾 Диск <code>/</code>: вільно 512 Б із 2.0 КБ (25%)", card.Text);
+        Assert.Contains("\"callback_data\":\"st\"", card.Body);
+        await telegram.WaitAsync("sendMessage");
+
+        // The command and the button «Оновити» change the same message.
+        await SendAsync(Message(Admin, "/stats"));
+        Assert.Contains("🖥 Сервер працює", (await telegram.WaitAsync("sendMessage")).Text);
+        await SendAsync(Callback(Admin, "st"));
+        Assert.Contains("💾 Диск <code>/opt</code>", (await telegram.WaitAsync("editMessageText")).Text);
+
+        // The other language.
+        await SendAsync(Callback(Admin, "lang"));
+        await telegram.WaitAsync("editMessageText");
+        await SendAsync(Callback(Admin, "st"));
+        var english = (await telegram.WaitAsync("editMessageText")).Text;
+        Assert.Contains("🖥 The server runs: 12 d 3 h", english);
+        Assert.Contains("💾 Disk <code>/opt</code>: 23.4 GB free of 50.0 GB (46%)", english);
     }
 
     [Fact]
@@ -537,6 +567,19 @@ public sealed class BotTests : IAsyncLifetime
             Starts.Add((chatId, messageId, language));
             return true;
         }
+    }
+
+    private sealed class FakeHostStats : IHostStats
+    {
+        public TimeSpan ServerUptime() => new(12, 3, 0, 0);
+
+        public TimeSpan BotUptime() => new(2, 5, 0);
+
+        public IReadOnlyList<DiskUsage> Disks() =>
+        [
+            new("/opt", (long)(23.4 * 1024 * 1024 * 1024), 50L * 1024 * 1024 * 1024),
+            new("/", 512, 2048),
+        ];
     }
 
     private sealed class FakeSystem : ISystemCommands

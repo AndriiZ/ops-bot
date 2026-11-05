@@ -51,8 +51,8 @@ internal sealed class Texts
     public string NoAccessShort => T("⛔ Немає доступу", "⛔ No access");
 
     public string Help => T(
-        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
-        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
+        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/stats — аптайм сервера й бота, вільне місце\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
+        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/stats — uptime of the server and of the bot, free space\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
 
     // The command menu.
     public string CommandProxy => T("Перевірити проксі", "Check the proxies");
@@ -157,6 +157,34 @@ internal sealed class Texts
             2 or 3 or 4 => "доби",
             _ => "діб",
         };
+    }
+
+    // The statistics of the host (the button «Статистика»).
+    public string CommandStats => T("Аптайм і вільне місце", "Uptime and free space");
+    public string MenuStats => T("📈 Статистика", "📈 Statistics");
+    public string StatsTitle => T("📈 <b>Статистика</b>", "📈 <b>Statistics</b>");
+    public string ServerUptime(string uptime) => T($"🖥 Сервер працює: {uptime}", $"🖥 The server runs: {uptime}");
+    public string BotUptime(string uptime, string version) => T($"🤖 Бот працює: {uptime} (версія {version})", $"🤖 The bot runs: {uptime} (version {version})");
+    public string DiskFree(string path, long free, long total) => T(
+        $"💾 Диск <code>{path}</code>: вільно {Size(free)} із {Size(total)} ({Percent(free, total)}%)",
+        $"💾 Disk <code>{path}</code>: {Size(free)} free of {Size(total)} ({Percent(free, total)}%)");
+    public string NoDisks => T("💾 Диск: немає даних", "💾 Disk: no data");
+
+    private static long Percent(long part, long whole) => whole <= 0 ? 0 : part * 100 / whole;
+
+    /// <summary>A size in bytes: «512 Б», «23.4 ГБ» (English: «512 B», «23.4 GB»).</summary>
+    public string Size(long bytes)
+    {
+        string[] units = en ? ["B", "KB", "MB", "GB", "TB"] : ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+        var value = (double)Math.Max(bytes, 0);
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0 ? $"{(long)value} {units[0]}" : $"{value.ToString("0.0", CultureInfo.InvariantCulture)} {units[unit]}";
     }
 
     // The start and the stop of the bot (LifecycleNotifier).
