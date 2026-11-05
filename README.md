@@ -19,7 +19,7 @@ Telegram ◀──▶ ops-bot (без root) ────────┤ чита
         data/results/<id>.{log,done} ◀──────────────────── вивід і код ──────────┘
 ```
 
-- **Збірка** — `build.sh` проекту на машині власника: тести, `dotnet publish`, `VERSION`, `CHANGES.json`, архів і контрольна сума; `--upload HOST` копіює їх у `artifacts/` сервісу.
+- **Збірка** — `build.sh` проекту на машині власника: тести, `dotnet publish`, `VERSION`, `CHANGES.json`, архів і контрольна сума; `--upload HOST` копіює їх у `artifacts/` сервісу. На Windows те саме робить `build.ps1` (PowerShell 7.4+, Git for Windows): `-Rid`, `-SkipTests`, `-AllowDirty`, `-Upload HOST`.
 - **Розгортання** — `deploy.sh` сервісу (root): розпаковує реліз у `v<VERSION>`, виконує підготовку проекту (наприклад, копію БД і міграції), перемикає `app`, робить смоктест і за потреби відкочується.
 - **Бот** працює без прав root. На кнопку «Розгорнути» він лише пише файл запиту, а `ops-runner` (root, systemd `.path`) суворо перевіряє запит і запускає `deploy.sh`.
 
@@ -142,6 +142,10 @@ Co-Authored-By: …
 5. На машині власника:
    ```bash
    deploy/build.sh --upload HOST
+   ```
+   У PowerShell 7.4+ на Windows:
+   ```powershell
+   deploy/build.ps1 -Upload HOST
    ```
 6. Перший деплой — вручну на хості (далі бот оновлює й себе):
    ```bash

@@ -6,3 +6,6 @@ deploy/**  text eol=lf
 template/** text eol=lf
 
 *.png      binary
+
+# PowerShell scripts run on Windows.
+*.ps1      text eol=crlf
