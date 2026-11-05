@@ -182,6 +182,12 @@ internal sealed class Texts
         "Покладіть артефакт у artifacts/ сервісу: після цього бот запропонує розгорнути.",
         "Put the artifact in artifacts/ of the service: then the bot offers to deploy it.");
 
+    public string ReleaseFetchHint => T(
+        "Натисніть кнопку, щоб завантажити артефакт на хост: після цього бот запропонує розгорнути.",
+        "Press the button to download the artifact to the host: then the bot offers to deploy it.");
+
+    public string FetchButton(string version) => T($"⬇️ Завантажити реліз {version}", $"⬇️ Download the release {version}");
+
     public string ChangesSince(string? since) => since is null ? T("Зміни", "Changes") : T($"Зміни після {since}", $"Changes since {since}");
 
     // The overview and the card.
@@ -218,9 +224,12 @@ internal sealed class Texts
     public string ActiveVersion(string? version) => T("Версія: ", "Version: ") + (version is null ? NoRelease : $"<b>{version}</b>");
     public string PreviousReleases(IEnumerable<string> versions) => T("Попередні: ", "Previous: ") + string.Join(", ", versions);
     public string NewArtifact(string version) => T($"📦 Новий артефакт: <b>{version}</b>", $"📦 New artifact: <b>{version}</b>");
-    public string Waiting(PendingRequest request) => request.Action == DeployAction.Deploy
-        ? T($"⏳ Виконується розгортання {request.Version}", $"⏳ Deploy of {request.Version} is running")
-        : T($"⏳ Виконується відкат на {request.Version}", $"⏳ Rollback to {request.Version} is running");
+    public string Waiting(PendingRequest request) => request.Action switch
+    {
+        DeployAction.Deploy => T($"⏳ Виконується розгортання {request.Version}", $"⏳ Deploy of {request.Version} is running"),
+        DeployAction.Fetch => T($"⏳ Завантажується реліз {request.Version}", $"⏳ The release {request.Version} is downloading"),
+        _ => T($"⏳ Виконується відкат на {request.Version}", $"⏳ Rollback to {request.Version} is running"),
+    };
 
     public string JournalTitle(string title) => T($"<b>{title}</b> — журнал", $"<b>{title}</b> — journal");
     public string NoJournal => T("Журнал недоступний (journalctl не відповідає).", "The journal is not available (journalctl gives no answer).");
@@ -243,11 +252,17 @@ internal sealed class Texts
     public string NoChanges => T("Змін у цьому сервісі немає.", "No changes in this service.");
     public string More(int count) => T($"… і ще {count}", $"… and {count} more");
 
-    public string Queued(PendingRequest request, string title) => request.Action == DeployAction.Deploy
-        ? T($"⏳ Розгортання <b>{title}</b> {request.Version} у черзі. Результат прийде окремим повідомленням.",
-            $"⏳ Deploy of <b>{title}</b> {request.Version} is in the queue. The result comes in a separate message.")
-        : T($"⏳ Відкат <b>{title}</b> на {request.Version} у черзі. Результат прийде окремим повідомленням.",
-            $"⏳ Rollback of <b>{title}</b> to {request.Version} is in the queue. The result comes in a separate message.");
+    public string Queued(PendingRequest request, string title) => request.Action switch
+    {
+        DeployAction.Deploy => T($"⏳ Розгортання <b>{title}</b> {request.Version} у черзі. Результат прийде окремим повідомленням.",
+            $"⏳ Deploy of <b>{title}</b> {request.Version} is in the queue. The result comes in a separate message."),
+        DeployAction.Fetch => T($"⏳ Завантаження <b>{title}</b> {request.Version} з GitHub у черзі. Результат прийде окремим повідомленням.",
+            $"⏳ The download of <b>{title}</b> {request.Version} from GitHub is in the queue. The result comes in a separate message."),
+        _ => T($"⏳ Відкат <b>{title}</b> на {request.Version} у черзі. Результат прийде окремим повідомленням.",
+            $"⏳ Rollback of <b>{title}</b> to {request.Version} is in the queue. The result comes in a separate message."),
+    };
+
+    public string ArtifactPresent => T("Артефакт уже на хості.", "The artifact is already on the host.");
 
     public string Busy => T("Для цього сервісу вже виконується запит.", "A request for this service is already running.");
     public string Outdated => T("Стан змінився, оновіть картку.", "The state changed, refresh the card.");
@@ -265,6 +280,8 @@ internal sealed class Texts
             (DeployAction.Rollback, 0) => T($"↩️ <b>{title}</b>: відкочено на {v} (було {from}).", $"↩️ <b>{title}</b>: rolled back to {v} (was {from})."),
             (DeployAction.Rollback, 1) => T($"❌ <b>{title}</b>: відкат на {v} не виконано, сервіс не змінено.", $"❌ <b>{title}</b>: rollback to {v} did not run, the service did not change."),
             (DeployAction.Rollback, 2) => T($"⚠️ <b>{title}</b>: реліз {v} не працює, повернуто {from}.", $"⚠️ <b>{title}</b>: release {v} does not work, {from} runs again."),
+            (DeployAction.Fetch, 0) => T($"⬇️ <b>{title}</b>: реліз {v} завантажено в artifacts/.", $"⬇️ <b>{title}</b>: the release {v} is downloaded to artifacts/."),
+            (DeployAction.Fetch, 1) => T($"❌ <b>{title}</b>: не вдалося завантажити реліз {v}.", $"❌ <b>{title}</b>: cannot download the release {v}."),
             (_, 3) => T($"🆘 <b>{title}</b>: сервіс не працює після {(request.Action == DeployAction.Deploy ? "розгортання" : "відкату")} {v}. Потрібне втручання.",
                 $"🆘 <b>{title}</b>: the service does not work after the {(request.Action == DeployAction.Deploy ? "deploy" : "rollback")} of {v}. Action is necessary."),
             (_, 124 or 137) => T($"⌛ <b>{title}</b>: {v} — час вийшов, перевірте стан.", $"⌛ <b>{title}</b>: {v} — the time limit passed, examine the state."),
@@ -295,6 +312,9 @@ internal sealed class Texts
         "no-release" => T("немає такого релізу", "there is no such release"),
         "rejected" => T("запит не пройшов перевірку ops-runner", "the request did not pass the checks of ops-runner"),
         "timeout" => T("розгортання не завершилося вчасно", "the deploy did not end in time"),
+        "no-repo" => T("у service.env сервісу немає GITHUB_REPO", "service.env of the service has no GITHUB_REPO"),
+        "download" => T("не вдалося завантажити реліз з GitHub", "cannot download the release from GitHub"),
+        "no-artifacts" => T("немає каталогу artifacts/ або запису в нього", "artifacts/ is missing or not writable"),
         "not-root" or "no-config" or "bad-config" or "usage" => T("помилка налаштування deploy.sh", "deploy.sh is not configured correctly"),
         null => T("невідома (deploy.sh не дав результату)", "unknown (deploy.sh gave no result)"),
         _ => code,

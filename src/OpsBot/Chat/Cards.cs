@@ -115,10 +115,13 @@ internal static class Cards
             text.Append("\n\n").Append(t.ReasonLine(t.Reason(log.Code), log.Detail));
         }
 
-        var heading = request.Action == DeployAction.Deploy
-            ? (done ? t.ChangesDeployed : t.ChangesNotDeployed)
-            : (done ? t.ChangesRemoved : t.ChangesNotRemoved);
-        AppendChanges(text, t, heading, request.Changes);
+        if (request.Action != DeployAction.Fetch)
+        {
+            var heading = request.Action == DeployAction.Deploy
+                ? (done ? t.ChangesDeployed : t.ChangesNotDeployed)
+                : (done ? t.ChangesRemoved : t.ChangesNotRemoved);
+            AppendChanges(text, t, heading, request.Changes);
+        }
 
         if (!done && log.Journal.Length > 0)
         {
@@ -129,7 +132,14 @@ internal static class Cards
             text.Append("\n\n").Append(t.DeployOutput).Append($"\n<pre>{Html.Escape(Html.Tail(log.Output, 1200))}</pre>");
         }
 
-        return new Card(text.ToString(), new InlineKeyboardMarkup([[Button(t.ServiceButton(title), "s:" + request.Service)]]));
+        var rows = new List<InlineKeyboardButton[]>();
+        if (request.Action == DeployAction.Fetch && done)
+        {
+            rows.Add([Button(t.DeployButton(request.Version), $"d:{request.Service}:{request.Version}")]);
+        }
+
+        rows.Add([Button(t.ServiceButton(title), "s:" + request.Service)]);
+        return new Card(text.ToString(), new InlineKeyboardMarkup(rows));
     }
 
     public static Card ArtifactArrived(Texts t, ServiceState state, string version, IReadOnlyList<Change>? changes)
@@ -188,10 +198,15 @@ internal static class Cards
         return new Card(text.ToString(), ProxyKeyboard(t));
     }
 
-    /// <summary>A new release on GitHub (from the webhook): the changes after the previous release.</summary>
-    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes)
+    /// <summary>
+    /// A new release on GitHub (from the webhook): the changes after the previous release.
+    /// <paramref name="fetchService"/> is the id of the service whose GITHUB_REPO is this repository: the button "f:id:version"
+    /// asks ops-runner to download the artifact. Null: no such service, or the artifact is not necessary.
+    /// </summary>
+    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes, string? fetchService = null)
     {
-        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n').Append(t.ReleaseHint);
+        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n')
+            .Append(fetchService is null ? t.ReleaseHint : t.ReleaseFetchHint);
         if (notes is not null && notes.Changes.Count > 0)
         {
             AppendChanges(text, t, t.ChangesSince(notes.Since), notes.Changes);
@@ -201,7 +216,10 @@ internal static class Cards
             }
         }
 
-        return new Card(text.ToString());
+        var version = tag[1..];
+        return new Card(text.ToString(), fetchService is null
+            ? null
+            : new InlineKeyboardMarkup([[Button(t.FetchButton(version), $"f:{fetchService}:{version}")]]));
     }
 
     /// <summary>"Heading (N):" and the newest changes. Null: the release has no CHANGES.json.</summary>

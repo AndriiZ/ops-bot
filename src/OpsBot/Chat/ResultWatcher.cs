@@ -10,6 +10,9 @@ namespace OpsBot.Chat;
 internal sealed partial class ResultWatcher(
     DeployRequests requests,
     ServiceCatalog catalog,
+    ServiceInspector inspector,
+    ChangeReader changes,
+    ReportedArtifacts reported,
     Notifier notifier,
     IOptions<OpsOptions> options,
     TimeProvider time,
@@ -48,7 +51,11 @@ internal sealed partial class ResultWatcher(
                 // Without the pending request (for example, a request from another copy of the state), only the id is known.
                 var request = requests.Find(id) ?? new PendingRequest(id, DeployAction.Deploy, "?", id, null, null, 0, time.GetUtcNow());
                 var title = catalog.Find(request.Service)?.Title ?? request.Service;
-                await notifier.BroadcastAsync(t => Cards.Result(t, request, title, code, log), cancellationToken);
+                if (!await AnnounceFetchedAsync(request, code, cancellationToken))
+                {
+                    await notifier.BroadcastAsync(t => Cards.Result(t, request, title, code, log), cancellationToken);
+                }
+
                 File.Delete(done);
                 File.Delete(logFile);
                 requests.Complete(id);
@@ -61,6 +68,29 @@ internal sealed partial class ResultWatcher(
             await notifier.BroadcastAsync(t => new Card(t.Lost(lost, Html.Escape(title))), cancellationToken);
             requests.Complete(lost.Id);
         }
+    }
+
+    /// <summary>
+    /// After a good download, the administrators get the same message as for a new artifact (the changes and the button «Розгорнути»),
+    /// and <see cref="ServiceMonitor"/> does not repeat it. Returns false if the result needs the usual message.
+    /// </summary>
+    private async Task<bool> AnnounceFetchedAsync(PendingRequest request, int code, CancellationToken cancellationToken)
+    {
+        if (request.Action != DeployAction.Fetch || code != 0 || catalog.Find(request.Service) is not { } service)
+        {
+            return false;
+        }
+
+        var state = await inspector.InspectAsync(service, cancellationToken);
+        if (!state.Artifacts.Contains(request.Version) || !ReleaseVersion.IsNewer(request.Version, state.Active)
+            || !reported.TryAdd(service.Id, request.Version))
+        {
+            return false;
+        }
+
+        var list = changes.ForDeploy(service, state.Active, request.Version);
+        await notifier.BroadcastAsync(t => Cards.ArtifactArrived(t, state, request.Version, list), cancellationToken);
+        return true;
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The scan of the results failed")]

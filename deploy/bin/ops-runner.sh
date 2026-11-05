@@ -2,7 +2,9 @@
 # Run the deploy requests of ops-bot (README.md §4). The unit ops-runner.path starts this script
 # (through ops-runner.service) when a file data/requests/*.req exists.
 # The bot has no root rights: it only writes the request files. Thus this script examines each request strictly.
-# A request is one line: "deploy <service> <VERSION>" or "rollback <service> <VERSION|->".
+# A request is one line: "deploy <service> <VERSION>", "rollback <service> <VERSION|->" or "fetch <service> <VERSION>".
+# "fetch" downloads the artifact of the GitHub release v<VERSION> into artifacts/ of the service (public repositories only).
+# The repository is GITHUB_REPO=owner/repo in configs/service.env of the service: only root can change this file.
 # The result for the bot: data/results/<id>.log (the output of deploy.sh) and data/results/<id>.done (the exit code).
 # Exit code 126: the request is not correct; deploy.sh did not run.
 set -uo pipefail
@@ -17,6 +19,11 @@ RESULTS=$BOT_ROOT/data/results
 ALLOWED=$BOT_ROOT/configs/services
 VERSION_RE='^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$'
 SERVICE_RE='^[a-z0-9][a-z0-9-]{0,31}$'
+REPO_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
+# GITHUB_BASE and GITHUB_PROTO are for the tests only: the unit ops-runner.service does not set them.
+GITHUB_BASE=${GITHUB_BASE:-https://github.com}
+GITHUB_PROTO=${GITHUB_PROTO:-=https}
+MAX_ARTIFACT=${MAX_ARTIFACT:-300000000}
 
 [[ $EUID -eq 0 ]] || { echo "Запускайте від root." >&2; exit 1; }
 mkdir -p "$RESULTS"
@@ -36,8 +43,53 @@ reject() {
     finish "$id" 126
 }
 
+# Download the artifact of the release v<VERSION> into artifacts/ of the service. The output goes to the log of the request.
+# The last line is "@result <code> <detail>". The files go to a temporary directory first: a broken download leaves nothing
+# in artifacts/. The checksum file goes last: the bot shows an artifact only when this file exists.
+fetch_release() {
+    local service=$1 version=$2 root=$3 repo dir file base tmp uid gid error name
+    dir=$root/artifacts
+    repo=$(sed -n 's/^GITHUB_REPO=//p' "$root/configs/service.env" 2>/dev/null | head -n 1 | tr -d ' \r')
+    if [[ ! $repo =~ $REPO_RE ]]; then
+        echo "@result no-repo GITHUB_REPO=owner/repo у $root/configs/service.env"
+        return 1
+    fi
+    if [[ ! -d $dir || -L $dir ]]; then
+        echo "@result no-artifacts $dir"
+        return 1
+    fi
+    read -r uid gid <<< "$(stat -c '%u %g' "$dir")"
+    file=$service-$version.tar.gz
+    base=$GITHUB_BASE/$repo/releases/download/v$version
+    tmp=$(mktemp -d /tmp/ops-fetch.XXXXXX) || { echo "@result download немає тимчасового каталогу"; return 1; }
+    echo "Завантажую $file з $repo."
+    for name in "$file" "$file.sha256"; do
+        if ! error=$(curl -fsSL --proto "$GITHUB_PROTO" --max-redirs 5 --connect-timeout 20 --max-time 300 \
+            --max-filesize "$MAX_ARTIFACT" -o "$tmp/$name" "$base/$name" 2>&1); then
+            rm -rf -- "$tmp"
+            echo "@result download $name: ${error##*$'\n'}"
+            return 1
+        fi
+    done
+    if ! (cd "$tmp" && sha256sum -c "$file.sha256" >/dev/null 2>&1); then
+        rm -rf -- "$tmp"
+        echo "@result checksum $file"
+        return 1
+    fi
+    for name in "$file" "$file.sha256"; do
+        install -m 644 -o "$uid" -g "$gid" "$tmp/$name" "$dir/.$name.new" && mv -f "$dir/.$name.new" "$dir/$name" || {
+            rm -rf -- "$tmp" "$dir/.$name.new"
+            echo "@result no-artifacts не вдалося записати $dir/$name"
+            return 1
+        }
+    done
+    rm -rf -- "$tmp"
+    echo "Готово: $dir/$file"
+    echo "@result ok $file"
+}
+
 run_one() {
-    local request=$1 id age line action service version extra root script owner mode
+    local request=$1 id age line action service version extra root script owner mode code
     id=$(basename "$request" .req)
 
     # Accept only a regular file with a correct name. Do not follow a symbolic link and do not show the content.
@@ -81,12 +133,21 @@ run_one() {
                 return
             fi
             ;;
+        fetch)
+            [[ ${version:-} =~ $VERSION_RE ]] || { reject "$id" "неправильна версія"; return; }
+            echo "$line ($id)"
+            fetch_release "$service" "$version" "$root" >> "$RESULTS/$id.log" 2>&1
+            code=$?
+            echo "Код завершення: $code"
+            finish "$id" "$code"
+            return
+            ;;
         *) reject "$id" "невідома дія"; return ;;
     esac
 
     echo "$line ($id)"
     timeout --kill-after=1m "$TIMEOUT" "$script" "${args[@]}" >> "$RESULTS/$id.log" 2>&1
-    local code=$?
+    code=$?
     # 124: timeout stopped deploy.sh; 137: timeout killed it.
     if (( code == 124 || code == 137 )); then
         echo "@result timeout deploy.sh не завершився за $TIMEOUT" >> "$RESULTS/$id.log"

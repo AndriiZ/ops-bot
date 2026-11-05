@@ -1,404 +1,805 @@
 diff --git a/README.md b/README.md
-index 0ce374d..910cdcf 100644
+index 910cdcf..c008fad 100644
 --- a/README.md
 +++ b/README.md
-@@ -211,6 +211,7 @@ Co-Authored-By: …
- - **Меню** (кнопки під полем введення, за зразком tg-osbb): «📊 Стан сервісів», «🌐 Перевірити проксі», «❓ Довідка» і «⋯ Інші команди» (там «🌐» — мова). Кнопку бот надсилає після `/start`, а також один раз після оновлення меню (`CommandMenu.Version`; версію кожного адміністратора зберігає `data/state/menu-versions.json`). Після зміни мови кнопки надсилаються знову, бо їхні написи залежать від мови. Синя кнопка «Меню» Telegram показує `/status`, `/proxy`, `/help`.
- - `/proxy` (кнопка «🌐 Перевірити проксі») — перевірка доступності бота ззовні через проксі (нижче).
- - 🆕 Сповіщення про новий реліз на GitHub (§10).
-+- 🟢/🔴 **Запуск і зупинка бота** (за зразком tg-osbb): при старті — версія і, якщо вона змінилась, попередня версія; при зупинці — версія й скільки бот працював. Файл `data/state/lifecycle` тримає позначку «running»; якщо вона лишилась від попереднього запуску, той запуск завершився без штатної зупинки (збій, `kill`, перезавантаження сервера), і повідомлення про старт каже про це з підказкою `journalctl -u ops-bot`. У циклі збоїв повідомлення про старт приходить не частіше ніж раз на 15 хвилин. Повідомлення про зупинку обмежене 5 секундами, тож не затримує зупинку сервісу. Вимикається `Bot:NotifyLifecycle: false`. Під час розгортання самого ops-bot адміністратор бачить 🔴 зупинку старої версії й 🟢 запуск нової з рядком «Попередня версія».
+@@ -58,6 +58,7 @@ Telegram ◀──▶ ops-bot (без root) ────────┤ чита
+ | `HEALTH_TIMEOUT` | Секунд на смоктест (60) |
+ | `KEEP_PREVIOUS` | Скільки попередніх релізів лишати (2) |
+ | `CONFIG_LINKS` | Файли з `configs/`, які кожен реліз отримує посиланням |
++| `GITHUB_REPO` | Необов'язково: `owner/repo` релізів сервісу на GitHub. З ним у сповіщенні про реліз є кнопка «Завантажити реліз», а `ops-runner` завантажує артефакт (§10). Лише публічний репозиторій; файл змінює тільки root |
  
- ### Перевірка доступності ззовні через проксі
+ **Юніт systemd** — [приклад](template/app.service.example): `WorkingDirectory` і `ExecStart` через `/opt/<id>/app`, `ConditionPathExists` на виконуваний файл (до першого деплою сервіс не стартує), `ReadWritePaths=/opt/<id>/data`, решта файлової системи лише для читання.
  
-diff --git a/src/OpsBot/Chat/LifecycleNotifier.cs b/src/OpsBot/Chat/LifecycleNotifier.cs
-new file mode 100644
-index 0000000..02a9166
---- /dev/null
-+++ b/src/OpsBot/Chat/LifecycleNotifier.cs
-@@ -0,0 +1,166 @@
-+using System.Globalization;
-+using Microsoft.Extensions.Options;
+@@ -116,8 +117,11 @@ Co-Authored-By: …
+ | `rolled-back`, `first-failed`, `both-failed`, `target-failed` | смоктест не пройдено (з деталями: юніт не активний, health не 2xx, інша версія) |
+ | `no-active`, `no-previous`, `no-release` | для відкату немає релізу |
+ | `rejected`, `timeout` | `ops-runner` відхилив запит / деплой довше 30 хвилин |
++| `no-repo`, `download`, `no-artifacts` | завантаження релізу (`fetch`): у `service.env` немає `GITHUB_REPO` / не вдалося завантажити файл з GitHub (з деталями, наприклад HTTP 404) / немає каталогу `artifacts/` чи запису в нього |
+ 
+-**ops-runner** обробляє `data/requests/*.req` — один рядок `deploy <id> <VERSION>` чи `rollback <id> <VERSION|->`. Він відхиляє (код 126) застарілий запит (понад 15 хвилин), сервіс поза `configs/services`, неправильну версію, `deploy.sh`, який може змінити не лише root. Результат — `data/results/<id>.log` і `<id>.done`.
++**ops-runner** обробляє `data/requests/*.req` — один рядок `deploy <id> <VERSION>`, `rollback <id> <VERSION|->` чи `fetch <id> <VERSION>`. Він відхиляє (код 126) застарілий запит (понад 15 хвилин), сервіс поза `configs/services`, неправильну версію, `deploy.sh`, який може змінити не лише root. Результат — `data/results/<id>.log` і `<id>.done`.
 +
-+namespace OpsBot.Chat;
++`fetch` завантажує артефакт релізу GitHub `v<VERSION>` у `artifacts/` сервісу: `<id>-<VERSION>.tar.gz` і `.sha256` (спершу в тимчасовий каталог, далі перевірка контрольної суми, `.sha256` лишається останнім). Репозиторій береться не із запиту, а з `GITHUB_REPO` у `configs/service.env` сервісу (файл змінює лише root); лише `https://github.com/<repo>/releases/download/v<VERSION>/…`, публічні репозиторії, до 300 МБ, файли отримують власника `artifacts/`. Код завершення `0` — завантажено, `1` — ні (`@result` — таблиця вище).
+ 
+ ## 5. Встановлення бота
+ 
+@@ -287,7 +291,7 @@ sudo bash template/tests/deploy.test.sh
+ 
+ ### Сповіщення про нову збірку
+ 
+-Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Подія не завантажує й не розгортає артефакт: покладіть його в `artifacts/` сервісу (`fetch-release.sh`), і бот запропонує розгорнути (📦).
++Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Якщо в `configs/service.env` сервісу є `GITHUB_REPO=owner/repo` цього репозиторію, а реліз новіший за активну версію й артефакта ще немає в `artifacts/`, у повідомленні є кнопка **«⬇️ Завантажити реліз»**. Натискання — підтвердження (завантаження нічого не розгортає): бот пише запит `fetch <id> <VERSION>`, `ops-runner` (root) завантажує артефакт, і адміністратори отримують те саме повідомлення, що й про будь-який новий артефакт (зміни й кнопка «🚀 Розгорнути»); помилка показується з причиною (§4). Без `GITHUB_REPO` кнопки немає: покладіть артефакт у `artifacts/` сервісу самі (`fetch-release.sh`), і бот запропонує розгорнути (📦).
+ 
+ Налаштування (необов'язкове; без секрету кінцева точка відповідає 404):
+ 
+@@ -302,3 +306,8 @@ sudo bash template/tests/deploy.test.sh
+ 2. nginx пропускає `POST /github/webhook` (приклад — §5, крок 4).
+ 3. У репозиторії GitHub: Settings → Webhooks → Add webhook. Payload URL `https://<домен бота>/github/webhook`, Content type `application/json`, Secret — той самий, «Let me select individual events» → лише **Releases**.
+ 4. Перевірка: після додавання GitHub надсилає `ping` (бот відповідає 200); вкладка Recent Deliveries показує відповіді.
++5. Кнопка «Завантажити реліз»: у `service.env` сервісу має бути `GITHUB_REPO`. Для нового встановлення `deploy/service.env` уже має його; у вже встановленому ops-bot додайте рядок (файл належить root):
++   ```bash
++   echo 'GITHUB_REPO=AndriiZ/ops-bot' | sudo tee -a /opt/ops-bot/configs/service.env
++   ```
++   Запит `fetch` розуміє `ops-runner.sh` цього релізу. Він потрапляє в `/opt/ops-bot/bin/` разом з розгортанням релізу, тож перший реліз із цією можливістю розгорніть звичайним способом (§5, крок 6, чи кнопкою).
+diff --git a/deploy/bin/ops-runner.sh b/deploy/bin/ops-runner.sh
+index 4f1fa85..ffb4b96 100644
+--- a/deploy/bin/ops-runner.sh
++++ b/deploy/bin/ops-runner.sh
+@@ -2,7 +2,9 @@
+ # Run the deploy requests of ops-bot (README.md §4). The unit ops-runner.path starts this script
+ # (through ops-runner.service) when a file data/requests/*.req exists.
+ # The bot has no root rights: it only writes the request files. Thus this script examines each request strictly.
+-# A request is one line: "deploy <service> <VERSION>" or "rollback <service> <VERSION|->".
++# A request is one line: "deploy <service> <VERSION>", "rollback <service> <VERSION|->" or "fetch <service> <VERSION>".
++# "fetch" downloads the artifact of the GitHub release v<VERSION> into artifacts/ of the service (public repositories only).
++# The repository is GITHUB_REPO=owner/repo in configs/service.env of the service: only root can change this file.
+ # The result for the bot: data/results/<id>.log (the output of deploy.sh) and data/results/<id>.done (the exit code).
+ # Exit code 126: the request is not correct; deploy.sh did not run.
+ set -uo pipefail
+@@ -17,6 +19,11 @@ RESULTS=$BOT_ROOT/data/results
+ ALLOWED=$BOT_ROOT/configs/services
+ VERSION_RE='^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$'
+ SERVICE_RE='^[a-z0-9][a-z0-9-]{0,31}$'
++REPO_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
++# GITHUB_BASE and GITHUB_PROTO are for the tests only: the unit ops-runner.service does not set them.
++GITHUB_BASE=${GITHUB_BASE:-https://github.com}
++GITHUB_PROTO=${GITHUB_PROTO:-=https}
++MAX_ARTIFACT=${MAX_ARTIFACT:-300000000}
+ 
+ [[ $EUID -eq 0 ]] || { echo "Запускайте від root." >&2; exit 1; }
+ mkdir -p "$RESULTS"
+@@ -36,8 +43,53 @@ reject() {
+     finish "$id" 126
+ }
+ 
++# Download the artifact of the release v<VERSION> into artifacts/ of the service. The output goes to the log of the request.
++# The last line is "@result <code> <detail>". The files go to a temporary directory first: a broken download leaves nothing
++# in artifacts/. The checksum file goes last: the bot shows an artifact only when this file exists.
++fetch_release() {
++    local service=$1 version=$2 root=$3 repo dir file base tmp uid gid error name
++    dir=$root/artifacts
++    repo=$(sed -n 's/^GITHUB_REPO=//p' "$root/configs/service.env" 2>/dev/null | head -n 1 | tr -d ' \r')
++    if [[ ! $repo =~ $REPO_RE ]]; then
++        echo "@result no-repo GITHUB_REPO=owner/repo у $root/configs/service.env"
++        return 1
++    fi
++    if [[ ! -d $dir || -L $dir ]]; then
++        echo "@result no-artifacts $dir"
++        return 1
++    fi
++    read -r uid gid <<< "$(stat -c '%u %g' "$dir")"
++    file=$service-$version.tar.gz
++    base=$GITHUB_BASE/$repo/releases/download/v$version
++    tmp=$(mktemp -d /tmp/ops-fetch.XXXXXX) || { echo "@result download немає тимчасового каталогу"; return 1; }
++    echo "Завантажую $file з $repo."
++    for name in "$file" "$file.sha256"; do
++        if ! error=$(curl -fsSL --proto "$GITHUB_PROTO" --max-redirs 5 --connect-timeout 20 --max-time 300 \
++            --max-filesize "$MAX_ARTIFACT" -o "$tmp/$name" "$base/$name" 2>&1); then
++            rm -rf -- "$tmp"
++            echo "@result download $name: ${error##*$'\n'}"
++            return 1
++        fi
++    done
++    if ! (cd "$tmp" && sha256sum -c "$file.sha256" >/dev/null 2>&1); then
++        rm -rf -- "$tmp"
++        echo "@result checksum $file"
++        return 1
++    fi
++    for name in "$file" "$file.sha256"; do
++        install -m 644 -o "$uid" -g "$gid" "$tmp/$name" "$dir/.$name.new" && mv -f "$dir/.$name.new" "$dir/$name" || {
++            rm -rf -- "$tmp" "$dir/.$name.new"
++            echo "@result no-artifacts не вдалося записати $dir/$name"
++            return 1
++        }
++    done
++    rm -rf -- "$tmp"
++    echo "Готово: $dir/$file"
++    echo "@result ok $file"
++}
 +
-+/// <summary>
-+/// Sends a message to the administrators when the bot starts and when it stops.
-+/// A file in the state directory keeps a «running» mark. If the mark stays after the previous run, that run did not stop correctly
-+/// (a crash, a kill by systemd, a power loss): the start message tells about it.
-+/// </summary>
-+internal sealed partial class LifecycleNotifier(
-+    Notifier notifier,
-+    TimeProvider time,
-+    IOptions<BotOptions> botOptions,
-+    IOptions<OpsOptions> opsOptions,
-+    ILogger<LifecycleNotifier> logger) : IHostedLifecycleService
-+{
-+    private const string Running = "running";
-+    private const string Stopped = "stopped";
-+
-+    /// <summary>The stop message must not delay the stop of the service for a long time.</summary>
-+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
-+
-+    /// <summary>systemd restarts the bot after a crash in 5 s. In a crash loop, send the start message once in this period.</summary>
-+    private static readonly TimeSpan CrashLoopQuietPeriod = TimeSpan.FromMinutes(15);
-+
-+    private DateTime startedAt;
-+    private int stopping;
-+
-+    private string MarkFile => Path.Combine(opsOptions.Value.StateDirectory, "lifecycle");
-+
-+    private string NotifiedFile => Path.Combine(opsOptions.Value.StateDirectory, "lifecycle-notified-at");
-+
-+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-+
-+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-+
-+    public async Task StartedAsync(CancellationToken cancellationToken)
+ run_one() {
+-    local request=$1 id age line action service version extra root script owner mode
++    local request=$1 id age line action service version extra root script owner mode code
+     id=$(basename "$request" .req)
+ 
+     # Accept only a regular file with a correct name. Do not follow a symbolic link and do not show the content.
+@@ -81,12 +133,21 @@ run_one() {
+                 return
+             fi
+             ;;
++        fetch)
++            [[ ${version:-} =~ $VERSION_RE ]] || { reject "$id" "неправильна версія"; return; }
++            echo "$line ($id)"
++            fetch_release "$service" "$version" "$root" >> "$RESULTS/$id.log" 2>&1
++            code=$?
++            echo "Код завершення: $code"
++            finish "$id" "$code"
++            return
++            ;;
+         *) reject "$id" "невідома дія"; return ;;
+     esac
+ 
+     echo "$line ($id)"
+     timeout --kill-after=1m "$TIMEOUT" "$script" "${args[@]}" >> "$RESULTS/$id.log" 2>&1
+-    local code=$?
++    code=$?
+     # 124: timeout stopped deploy.sh; 137: timeout killed it.
+     if (( code == 124 || code == 137 )); then
+         echo "@result timeout deploy.sh не завершився за $TIMEOUT" >> "$RESULTS/$id.log"
+diff --git a/deploy/service.env b/deploy/service.env
+index d850294..fcf9a80 100644
+--- a/deploy/service.env
++++ b/deploy/service.env
+@@ -8,3 +8,5 @@ VERSION_URL=http://127.0.0.1:8095/health
+ HEALTH_TIMEOUT=60
+ KEEP_PREVIOUS=2
+ CONFIG_LINKS=appsettings.Production.json
++# The releases of this repository: the button "Download the release" in the announcement from GitHub (README.md §10).
++GITHUB_REPO=AndriiZ/ops-bot
+diff --git a/src/OpsBot/Chat/BotHandler.cs b/src/OpsBot/Chat/BotHandler.cs
+index 525bc79..f7cc510 100644
+--- a/src/OpsBot/Chat/BotHandler.cs
++++ b/src/OpsBot/Chat/BotHandler.cs
+@@ -158,6 +158,9 @@ internal sealed class BotHandler(
+             case ["px", "run"]:
+                 notice = await RestartProxyCheckAsync(t, message, cancellationToken);
+                 break;
++            case ["f", var id, var version]:
++                notice = await FetchAsync(t, message, query.From.Id, id, version, cancellationToken);
++                break;
+             case ["cmd", var menuCommand] when CommandMenu.IsMoreCommand(menuCommand):
+                 await RunCommandAsync(menuCommand, message.Chat.Id, query.From.Id, t, cancellationToken);
+                 break;
+@@ -191,6 +194,43 @@ internal sealed class BotHandler(
+         return null;
+     }
+ 
++    /// <summary>
++    /// The button "Download the release" ("f:id:version") of the announcement from GitHub: ops-runner downloads the artifact
++    /// into artifacts/. The press is the confirmation: the request changes no release.
++    /// </summary>
++    private async Task<string?> FetchAsync(Texts t, Message message, long userId, string id, string version, CancellationToken cancellationToken)
 +    {
-+        if (!botOptions.Value.NotifyLifecycle)
++        // Only a service with GITHUB_REPO in service.env: ops-runner takes the repository from there, not from the request.
++        if (catalog.Find(id) is not { GithubRepo: not null } service || !ReleaseVersion.IsValid(version))
 +        {
-+            return;
++            return t.UnknownService;
 +        }
 +
-+        startedAt = time.GetUtcNow().UtcDateTime;
-+        var previous = ReplaceMark($"{Running}|{AppVersion.Current}|{startedAt:O}");
-+        var crashed = previous is [Running, _, _];
-+        if (!AllowStartMessage(crashed))
++        if (Pending(id) is not null)
 +        {
-+            LogCrashLoop();
-+            return;
++            return t.Busy;
 +        }
 +
-+        var version = Html.Escape(AppVersion.Current);
-+        string? oldVersion = previous is [_, var v, _] && v != AppVersion.Current ? Html.Escape(v) : null;
-+        var zone = BotHandler.FindZone(opsOptions.Value.TimeZone);
-+        DateTimeOffset? crashedSince = null;
-+        string? crashedVersion = null;
-+        if (crashed && previous is [_, var crashVersion, var crashAt])
++        var state = await inspector.InspectAsync(service, cancellationToken);
++        if (!ReleaseVersion.IsNewer(version, state.Active))
 +        {
-+            crashedVersion = Html.Escape(crashVersion);
-+            if (DateTime.TryParse(crashAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var started))
-+            {
-+                crashedSince = new DateTimeOffset(started.ToUniversalTime(), TimeSpan.Zero);
-+            }
++            return t.Outdated;
 +        }
 +
-+        await SendAsync(
-+            t => new Card(
-+                t.BotStarted(version)
-+                + (oldVersion is null ? "" : t.PreviousVersion(oldVersion))
-+                + (crashedVersion is null ? "" : t.PreviousRunCrashed(crashedVersion, crashedSince is { } since ? Texts.Date(since, zone) : null))),
-+            cancellationToken);
++        if (state.Artifacts.Contains(version))
++        {
++            return t.ArtifactPresent;
++        }
++
++        if (requests.Create(DeployAction.Fetch, id, version, state.Active, null, userId) is not { } request)
++        {
++            return t.Busy;
++        }
++
++        await EditAsync(message, Cards.Queued(t, request, service.Title), cancellationToken);
++        return null;
 +    }
 +
-+    public async Task StoppingAsync(CancellationToken cancellationToken)
-+    {
-+        // The host can stop two times (for example, WebApplicationFactory and then Program.Main).
-+        // A second stop must not write the mark again.
-+        if (!botOptions.Value.NotifyLifecycle || Interlocked.Exchange(ref stopping, 1) == 1)
+     /// <summary>"d"/"r" ask with the list of changes; "D"/"R" write the request for ops-runner.</summary>
+     private async Task<string?> DeployOrRollbackAsync(
+         Texts t, Message message, long userId, char step, string id, string version, CancellationToken cancellationToken)
+diff --git a/src/OpsBot/Chat/Cards.cs b/src/OpsBot/Chat/Cards.cs
+index a3ff155..38dfb4c 100644
+--- a/src/OpsBot/Chat/Cards.cs
++++ b/src/OpsBot/Chat/Cards.cs
+@@ -115,10 +115,13 @@ internal static class Cards
+             text.Append("\n\n").Append(t.ReasonLine(t.Reason(log.Code), log.Detail));
+         }
+ 
+-        var heading = request.Action == DeployAction.Deploy
+-            ? (done ? t.ChangesDeployed : t.ChangesNotDeployed)
+-            : (done ? t.ChangesRemoved : t.ChangesNotRemoved);
+-        AppendChanges(text, t, heading, request.Changes);
++        if (request.Action != DeployAction.Fetch)
 +        {
-+            return;
++            var heading = request.Action == DeployAction.Deploy
++                ? (done ? t.ChangesDeployed : t.ChangesNotDeployed)
++                : (done ? t.ChangesRemoved : t.ChangesNotRemoved);
++            AppendChanges(text, t, heading, request.Changes);
++        }
+ 
+         if (!done && log.Journal.Length > 0)
+         {
+@@ -129,7 +132,14 @@ internal static class Cards
+             text.Append("\n\n").Append(t.DeployOutput).Append($"\n<pre>{Html.Escape(Html.Tail(log.Output, 1200))}</pre>");
+         }
+ 
+-        return new Card(text.ToString(), new InlineKeyboardMarkup([[Button(t.ServiceButton(title), "s:" + request.Service)]]));
++        var rows = new List<InlineKeyboardButton[]>();
++        if (request.Action == DeployAction.Fetch && done)
++        {
++            rows.Add([Button(t.DeployButton(request.Version), $"d:{request.Service}:{request.Version}")]);
 +        }
 +
-+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-+        timeout.CancelAfter(StopTimeout);
-+        var now = time.GetUtcNow().UtcDateTime;
-+        ReplaceMark($"{Stopped}|{AppVersion.Current}|{now:O}");
-+        var version = Html.Escape(AppVersion.Current);
-+        TimeSpan? uptime = startedAt == default ? null : now - startedAt;
-+        await SendAsync(t => new Card(t.BotStopping(version, uptime is { } up ? t.Duration(up) : null)), timeout.Token);
-+    }
-+
-+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-+
-+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
++        rows.Add([Button(t.ServiceButton(title), "s:" + request.Service)]);
++        return new Card(text.ToString(), new InlineKeyboardMarkup(rows));
+     }
+ 
+     public static Card ArtifactArrived(Texts t, ServiceState state, string version, IReadOnlyList<Change>? changes)
+@@ -188,10 +198,15 @@ internal static class Cards
+         return new Card(text.ToString(), ProxyKeyboard(t));
+     }
+ 
+-    /// <summary>A new release on GitHub (from the webhook): the changes after the previous release.</summary>
+-    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes)
++    /// <summary>
++    /// A new release on GitHub (from the webhook): the changes after the previous release.
++    /// <paramref name="fetchService"/> is the id of the service whose GITHUB_REPO is this repository: the button "f:id:version"
++    /// asks ops-runner to download the artifact. Null: no such service, or the artifact is not necessary.
++    /// </summary>
++    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes, string? fetchService = null)
+     {
+-        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n').Append(t.ReleaseHint);
++        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n')
++            .Append(fetchService is null ? t.ReleaseHint : t.ReleaseFetchHint);
+         if (notes is not null && notes.Changes.Count > 0)
+         {
+             AppendChanges(text, t, t.ChangesSince(notes.Since), notes.Changes);
+@@ -201,7 +216,10 @@ internal static class Cards
+             }
+         }
+ 
+-        return new Card(text.ToString());
++        var version = tag[1..];
++        return new Card(text.ToString(), fetchService is null
++            ? null
++            : new InlineKeyboardMarkup([[Button(t.FetchButton(version), $"f:{fetchService}:{version}")]]));
+     }
+ 
+     /// <summary>"Heading (N):" and the newest changes. Null: the release has no CHANGES.json.</summary>
+diff --git a/src/OpsBot/Chat/GitHubWebhook.cs b/src/OpsBot/Chat/GitHubWebhook.cs
+index e6cc062..5661f83 100644
+--- a/src/OpsBot/Chat/GitHubWebhook.cs
++++ b/src/OpsBot/Chat/GitHubWebhook.cs
+@@ -155,7 +155,7 @@ internal static partial class GitHubWebhookEndpoint
+ }
+ 
+ /// <summary>Announces a new GitHub release to the administrators, each in the own language. One announcement for each release.</summary>
+-internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOptions> options)
++internal sealed class ReleaseAnnouncements(Notifier notifier, ServiceCatalog catalog, ServiceInspector inspector, IOptions<OpsOptions> options)
+ {
+     private readonly SemaphoreSlim gate = new(1, 1);
+ 
+@@ -182,7 +182,9 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOption
+             Directory.CreateDirectory(options.Value.StateDirectory);
+             // The last 200 lines are enough: GitHub sends the same event again only after a failure.
+             File.WriteAllLines(AnnouncedFile, announced.TakeLast(200));
+-            await notifier.BroadcastAsync(t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes), cancellationToken);
++            var fetchService = await FetchServiceAsync(repository, tag, cancellationToken);
++            await notifier.BroadcastAsync(
++                t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes, fetchService), cancellationToken);
+             return true;
+         }
+         finally
+@@ -190,4 +192,21 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOption
+             gate.Release();
+         }
+     }
 +
 +    /// <summary>
-+    /// After a crash, the start message comes not more frequently than <see cref="CrashLoopQuietPeriod"/>.
-+    /// A start after a correct stop always gets the message.
++    /// The id of the service whose GITHUB_REPO is this repository, when the button «Завантажити реліз» makes sense:
++    /// the release is newer than the active version and its artifact is not in artifacts/ yet. Else null.
 +    /// </summary>
-+    private bool AllowStartMessage(bool crashed)
++    private async Task<string?> FetchServiceAsync(string repository, string tag, CancellationToken cancellationToken)
 +    {
-+        try
++        var service = catalog.All().FirstOrDefault(s => string.Equals(s.GithubRepo, repository, StringComparison.OrdinalIgnoreCase));
++        if (service is null)
 +        {
-+            var now = time.GetUtcNow().UtcDateTime;
-+            if (crashed && File.Exists(NotifiedFile)
-+                && DateTime.TryParse(File.ReadAllText(NotifiedFile), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var notifiedAt)
-+                && now - notifiedAt < CrashLoopQuietPeriod)
++            return null;
++        }
++
++        var version = tag[1..];
++        var state = await inspector.InspectAsync(service, cancellationToken);
++        return ReleaseVersion.IsNewer(version, state.Active) && !state.Artifacts.Contains(version) ? service.Id : null;
++    }
+ }
+diff --git a/src/OpsBot/Chat/ResultWatcher.cs b/src/OpsBot/Chat/ResultWatcher.cs
+index 5f1e385..78b4d8d 100644
+--- a/src/OpsBot/Chat/ResultWatcher.cs
++++ b/src/OpsBot/Chat/ResultWatcher.cs
+@@ -10,6 +10,9 @@ namespace OpsBot.Chat;
+ internal sealed partial class ResultWatcher(
+     DeployRequests requests,
+     ServiceCatalog catalog,
++    ServiceInspector inspector,
++    ChangeReader changes,
++    ReportedArtifacts reported,
+     Notifier notifier,
+     IOptions<OpsOptions> options,
+     TimeProvider time,
+@@ -48,7 +51,11 @@ internal sealed partial class ResultWatcher(
+                 // Without the pending request (for example, a request from another copy of the state), only the id is known.
+                 var request = requests.Find(id) ?? new PendingRequest(id, DeployAction.Deploy, "?", id, null, null, 0, time.GetUtcNow());
+                 var title = catalog.Find(request.Service)?.Title ?? request.Service;
+-                await notifier.BroadcastAsync(t => Cards.Result(t, request, title, code, log), cancellationToken);
++                if (!await AnnounceFetchedAsync(request, code, cancellationToken))
++                {
++                    await notifier.BroadcastAsync(t => Cards.Result(t, request, title, code, log), cancellationToken);
++                }
++
+                 File.Delete(done);
+                 File.Delete(logFile);
+                 requests.Complete(id);
+@@ -63,6 +70,29 @@ internal sealed partial class ResultWatcher(
+         }
+     }
+ 
++    /// <summary>
++    /// After a good download, the administrators get the same message as for a new artifact (the changes and the button «Розгорнути»),
++    /// and <see cref="ServiceMonitor"/> does not repeat it. Returns false if the result needs the usual message.
++    /// </summary>
++    private async Task<bool> AnnounceFetchedAsync(PendingRequest request, int code, CancellationToken cancellationToken)
++    {
++        if (request.Action != DeployAction.Fetch || code != 0 || catalog.Find(request.Service) is not { } service)
++        {
++            return false;
++        }
++
++        var state = await inspector.InspectAsync(service, cancellationToken);
++        if (!state.Artifacts.Contains(request.Version) || !ReleaseVersion.IsNewer(request.Version, state.Active)
++            || !reported.TryAdd(service.Id, request.Version))
++        {
++            return false;
++        }
++
++        var list = changes.ForDeploy(service, state.Active, request.Version);
++        await notifier.BroadcastAsync(t => Cards.ArtifactArrived(t, state, request.Version, list), cancellationToken);
++        return true;
++    }
++
+     [LoggerMessage(Level = LogLevel.Error, Message = "The scan of the results failed")]
+     private partial void LogFailed(Exception exception);
+ }
+diff --git a/src/OpsBot/Chat/ServiceMonitor.cs b/src/OpsBot/Chat/ServiceMonitor.cs
+index faf4d17..9c34190 100644
+--- a/src/OpsBot/Chat/ServiceMonitor.cs
++++ b/src/OpsBot/Chat/ServiceMonitor.cs
+@@ -13,6 +13,7 @@ internal sealed partial class ServiceMonitor(
+     ServiceInspector inspector,
+     ChangeReader changes,
+     DeployRequests requests,
++    ReportedArtifacts reported,
+     Notifier notifier,
+     IOptions<OpsOptions> options,
+     TimeProvider time,
+@@ -21,8 +22,6 @@ internal sealed partial class ServiceMonitor(
+     private readonly Dictionary<string, int> failures = [];
+     private readonly HashSet<string> down = [];
+ 
+-    private string ReportedFile => Path.Combine(options.Value.StateDirectory, "reported-artifacts");
+-
+     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+     {
+         using var timer = new PeriodicTimer(options.Value.MonitorInterval, time);
+@@ -41,8 +40,6 @@ internal sealed partial class ServiceMonitor(
+ 
+     internal async Task CheckAsync(CancellationToken cancellationToken)
+     {
+-        var reported = File.Exists(ReportedFile) ? File.ReadAllLines(ReportedFile).ToHashSet() : [];
+-        var reportedCount = reported.Count;
+         var busy = requests.Pending().Select(p => p.Service).ToHashSet();
+         foreach (var service in catalog.All())
+         {
+@@ -65,19 +62,12 @@ internal sealed partial class ServiceMonitor(
+                 }
+             }
+ 
+-            if (state.NewArtifact is { } version && reported.Add($"{service.Id} {version}"))
++            if (state.NewArtifact is { } version && reported.TryAdd(service.Id, version))
+             {
+                 var list = changes.ForDeploy(service, state.Active, version);
+                 await notifier.BroadcastAsync(t => Cards.ArtifactArrived(t, state, version, list), cancellationToken);
+             }
+         }
+-
+-        if (reported.Count != reportedCount)
+-        {
+-            Directory.CreateDirectory(options.Value.StateDirectory);
+-            // The last 500 lines are enough: deploy.sh removes the old artifacts.
+-            File.WriteAllLines(ReportedFile, reported.TakeLast(500));
+-        }
+     }
+ 
+     [LoggerMessage(Level = LogLevel.Error, Message = "The check of the services failed")]
+diff --git a/src/OpsBot/Chat/Texts.cs b/src/OpsBot/Chat/Texts.cs
+index 8b75481..3e9709c 100644
+--- a/src/OpsBot/Chat/Texts.cs
++++ b/src/OpsBot/Chat/Texts.cs
+@@ -182,6 +182,12 @@ internal sealed class Texts
+         "Покладіть артефакт у artifacts/ сервісу: після цього бот запропонує розгорнути.",
+         "Put the artifact in artifacts/ of the service: then the bot offers to deploy it.");
+ 
++    public string ReleaseFetchHint => T(
++        "Натисніть кнопку, щоб завантажити артефакт на хост: після цього бот запропонує розгорнути.",
++        "Press the button to download the artifact to the host: then the bot offers to deploy it.");
++
++    public string FetchButton(string version) => T($"⬇️ Завантажити реліз {version}", $"⬇️ Download the release {version}");
++
+     public string ChangesSince(string? since) => since is null ? T("Зміни", "Changes") : T($"Зміни після {since}", $"Changes since {since}");
+ 
+     // The overview and the card.
+@@ -218,9 +224,12 @@ internal sealed class Texts
+     public string ActiveVersion(string? version) => T("Версія: ", "Version: ") + (version is null ? NoRelease : $"<b>{version}</b>");
+     public string PreviousReleases(IEnumerable<string> versions) => T("Попередні: ", "Previous: ") + string.Join(", ", versions);
+     public string NewArtifact(string version) => T($"📦 Новий артефакт: <b>{version}</b>", $"📦 New artifact: <b>{version}</b>");
+-    public string Waiting(PendingRequest request) => request.Action == DeployAction.Deploy
+-        ? T($"⏳ Виконується розгортання {request.Version}", $"⏳ Deploy of {request.Version} is running")
+-        : T($"⏳ Виконується відкат на {request.Version}", $"⏳ Rollback to {request.Version} is running");
++    public string Waiting(PendingRequest request) => request.Action switch
++    {
++        DeployAction.Deploy => T($"⏳ Виконується розгортання {request.Version}", $"⏳ Deploy of {request.Version} is running"),
++        DeployAction.Fetch => T($"⏳ Завантажується реліз {request.Version}", $"⏳ The release {request.Version} is downloading"),
++        _ => T($"⏳ Виконується відкат на {request.Version}", $"⏳ Rollback to {request.Version} is running"),
++    };
+ 
+     public string JournalTitle(string title) => T($"<b>{title}</b> — журнал", $"<b>{title}</b> — journal");
+     public string NoJournal => T("Журнал недоступний (journalctl не відповідає).", "The journal is not available (journalctl gives no answer).");
+@@ -243,11 +252,17 @@ internal sealed class Texts
+     public string NoChanges => T("Змін у цьому сервісі немає.", "No changes in this service.");
+     public string More(int count) => T($"… і ще {count}", $"… and {count} more");
+ 
+-    public string Queued(PendingRequest request, string title) => request.Action == DeployAction.Deploy
+-        ? T($"⏳ Розгортання <b>{title}</b> {request.Version} у черзі. Результат прийде окремим повідомленням.",
+-            $"⏳ Deploy of <b>{title}</b> {request.Version} is in the queue. The result comes in a separate message.")
+-        : T($"⏳ Відкат <b>{title}</b> на {request.Version} у черзі. Результат прийде окремим повідомленням.",
+-            $"⏳ Rollback of <b>{title}</b> to {request.Version} is in the queue. The result comes in a separate message.");
++    public string Queued(PendingRequest request, string title) => request.Action switch
++    {
++        DeployAction.Deploy => T($"⏳ Розгортання <b>{title}</b> {request.Version} у черзі. Результат прийде окремим повідомленням.",
++            $"⏳ Deploy of <b>{title}</b> {request.Version} is in the queue. The result comes in a separate message."),
++        DeployAction.Fetch => T($"⏳ Завантаження <b>{title}</b> {request.Version} з GitHub у черзі. Результат прийде окремим повідомленням.",
++            $"⏳ The download of <b>{title}</b> {request.Version} from GitHub is in the queue. The result comes in a separate message."),
++        _ => T($"⏳ Відкат <b>{title}</b> на {request.Version} у черзі. Результат прийде окремим повідомленням.",
++            $"⏳ Rollback of <b>{title}</b> to {request.Version} is in the queue. The result comes in a separate message."),
++    };
++
++    public string ArtifactPresent => T("Артефакт уже на хості.", "The artifact is already on the host.");
+ 
+     public string Busy => T("Для цього сервісу вже виконується запит.", "A request for this service is already running.");
+     public string Outdated => T("Стан змінився, оновіть картку.", "The state changed, refresh the card.");
+@@ -265,6 +280,8 @@ internal sealed class Texts
+             (DeployAction.Rollback, 0) => T($"↩️ <b>{title}</b>: відкочено на {v} (було {from}).", $"↩️ <b>{title}</b>: rolled back to {v} (was {from})."),
+             (DeployAction.Rollback, 1) => T($"❌ <b>{title}</b>: відкат на {v} не виконано, сервіс не змінено.", $"❌ <b>{title}</b>: rollback to {v} did not run, the service did not change."),
+             (DeployAction.Rollback, 2) => T($"⚠️ <b>{title}</b>: реліз {v} не працює, повернуто {from}.", $"⚠️ <b>{title}</b>: release {v} does not work, {from} runs again."),
++            (DeployAction.Fetch, 0) => T($"⬇️ <b>{title}</b>: реліз {v} завантажено в artifacts/.", $"⬇️ <b>{title}</b>: the release {v} is downloaded to artifacts/."),
++            (DeployAction.Fetch, 1) => T($"❌ <b>{title}</b>: не вдалося завантажити реліз {v}.", $"❌ <b>{title}</b>: cannot download the release {v}."),
+             (_, 3) => T($"🆘 <b>{title}</b>: сервіс не працює після {(request.Action == DeployAction.Deploy ? "розгортання" : "відкату")} {v}. Потрібне втручання.",
+                 $"🆘 <b>{title}</b>: the service does not work after the {(request.Action == DeployAction.Deploy ? "deploy" : "rollback")} of {v}. Action is necessary."),
+             (_, 124 or 137) => T($"⌛ <b>{title}</b>: {v} — час вийшов, перевірте стан.", $"⌛ <b>{title}</b>: {v} — the time limit passed, examine the state."),
+@@ -295,6 +312,9 @@ internal sealed class Texts
+         "no-release" => T("немає такого релізу", "there is no such release"),
+         "rejected" => T("запит не пройшов перевірку ops-runner", "the request did not pass the checks of ops-runner"),
+         "timeout" => T("розгортання не завершилося вчасно", "the deploy did not end in time"),
++        "no-repo" => T("у service.env сервісу немає GITHUB_REPO", "service.env of the service has no GITHUB_REPO"),
++        "download" => T("не вдалося завантажити реліз з GitHub", "cannot download the release from GitHub"),
++        "no-artifacts" => T("немає каталогу artifacts/ або запису в нього", "artifacts/ is missing or not writable"),
+         "not-root" or "no-config" or "bad-config" or "usage" => T("помилка налаштування deploy.sh", "deploy.sh is not configured correctly"),
+         null => T("невідома (deploy.sh не дав результату)", "unknown (deploy.sh gave no result)"),
+         _ => code,
+diff --git a/src/OpsBot/ServiceCollectionExtensions.cs b/src/OpsBot/ServiceCollectionExtensions.cs
+index b5adf79..c90c199 100644
+--- a/src/OpsBot/ServiceCollectionExtensions.cs
++++ b/src/OpsBot/ServiceCollectionExtensions.cs
+@@ -42,6 +42,7 @@ public static partial class ServiceCollectionExtensions
+         services.AddSingleton<ServiceInspector>();
+         services.AddSingleton<ChangeReader>();
+         services.AddSingleton<DeployRequests>();
++        services.AddSingleton<ReportedArtifacts>();
+         services.AddSingleton<AdminLanguages>();
+         services.AddSingleton<MenuVersions>();
+         services.AddSingleton<Notifier>();
+diff --git a/src/OpsBot/Services/DeployRequests.cs b/src/OpsBot/Services/DeployRequests.cs
+index bd23899..8129812 100644
+--- a/src/OpsBot/Services/DeployRequests.cs
++++ b/src/OpsBot/Services/DeployRequests.cs
+@@ -9,6 +9,9 @@ public enum DeployAction
+ {
+     Deploy,
+     Rollback,
++
++    /// <summary>ops-runner downloads the artifact of a GitHub release into artifacts/ of the service.</summary>
++    Fetch,
+ }
+ 
+ /// <summary>
+@@ -55,7 +58,7 @@ internal sealed partial class DeployRequests(IOptions<OpsOptions> options, TimeP
+             // The name with a dot and .tmp does not match ops-runner.path; the rename gives the full file in one step.
+             var directory = options.Value.RequestsDirectory;
+             var temporary = Path.Combine(directory, $".{id}.tmp");
+-            var verb = action == DeployAction.Deploy ? "deploy" : "rollback";
++            var verb = action switch { DeployAction.Deploy => "deploy", DeployAction.Rollback => "rollback", _ => "fetch" };
+             File.WriteAllText(temporary, $"{verb} {service} {version}\n");
+             File.Move(temporary, Path.Combine(directory, id + ".req"));
+             return request;
+diff --git a/src/OpsBot/Services/ReportedArtifacts.cs b/src/OpsBot/Services/ReportedArtifacts.cs
+new file mode 100644
+index 0000000..8ddab09
+--- /dev/null
++++ b/src/OpsBot/Services/ReportedArtifacts.cs
+@@ -0,0 +1,34 @@
++using Microsoft.Extensions.Options;
++
++namespace OpsBot.Services;
++
++/// <summary>
++/// The artifacts that the bot already told the administrators about (data/state/reported-artifacts, one "service version" in a line).
++/// <see cref="Chat.ServiceMonitor"/> and <see cref="Chat.ResultWatcher"/> use it, thus one artifact gives one message.
++/// </summary>
++internal sealed class ReportedArtifacts(IOptions<OpsOptions> options)
++{
++    private readonly Lock gate = new();
++
++    private string FilePath => Path.Combine(options.Value.StateDirectory, "reported-artifacts");
++
++    /// <summary>Marks the artifact as reported. Returns <c>false</c> if the bot reported it before.</summary>
++    public bool TryAdd(string service, string version)
++    {
++        lock (gate)
++        {
++            var key = $"{service} {version}";
++            var lines = File.Exists(FilePath) ? File.ReadAllLines(FilePath).ToList() : [];
++            if (lines.Contains(key))
 +            {
 +                return false;
 +            }
 +
-+            Directory.CreateDirectory(opsOptions.Value.StateDirectory);
-+            File.WriteAllText(NotifiedFile, now.ToString("O", CultureInfo.InvariantCulture));
-+            return true;
-+        }
-+        catch (IOException e)
-+        {
-+            LogMarkFailed(e);
++            lines.Add(key);
++            Directory.CreateDirectory(options.Value.StateDirectory);
++            // The last 500 lines are enough: deploy.sh removes the old artifacts.
++            File.WriteAllLines(FilePath, lines.TakeLast(500));
 +            return true;
 +        }
 +    }
-+
-+    /// <summary>Writes the new mark. Returns the parts of the previous mark (state, version, time) or null.</summary>
-+    private string[]? ReplaceMark(string value)
-+    {
-+        try
-+        {
-+            var previous = File.Exists(MarkFile) ? File.ReadAllText(MarkFile).Trim().Split('|') : null;
-+            Directory.CreateDirectory(opsOptions.Value.StateDirectory);
-+            File.WriteAllText(MarkFile, value);
-+            return previous;
-+        }
-+        catch (IOException e)
-+        {
-+            LogMarkFailed(e);
-+            return null;
-+        }
-+    }
-+
-+    /// <summary>
-+    /// A message to the administrators, each in the own language. A failure of Telegram (or a time limit at the stop)
-+    /// must not stop the start or the stop of the bot.
-+    /// </summary>
-+    private async Task SendAsync(Func<Texts, Card> message, CancellationToken cancellationToken)
-+    {
-+        try
-+        {
-+            await notifier.BroadcastAsync(message, cancellationToken);
-+        }
-+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
-+        {
-+            LogSendFailed(e.Message);
-+        }
-+    }
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "A start after a crash: the message to the administrators is skipped (sent recently)")]
-+    private partial void LogCrashLoop();
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cannot write the state of the start to the state directory")]
-+    private partial void LogMarkFailed(Exception exception);
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cannot send the message about the start or the stop: {Error}")]
-+    private partial void LogSendFailed(string error);
 +}
-diff --git a/src/OpsBot/Chat/Notifier.cs b/src/OpsBot/Chat/Notifier.cs
-index 853d165..cfe3ed7 100644
---- a/src/OpsBot/Chat/Notifier.cs
-+++ b/src/OpsBot/Chat/Notifier.cs
-@@ -25,9 +25,10 @@ internal sealed partial class Notifier(
-                 await bot.SendMessage(admin, card.Text, ParseMode.Html, replyMarkup: card.Keyboard, linkPreviewOptions: NoPreview,
-                     cancellationToken: cancellationToken);
-             }
--            catch (ApiRequestException e)
-+            catch (RequestException e)
-             {
--                // An administrator who did not start the bot cannot get messages.
-+                // An administrator who did not start the bot cannot get messages. A network failure to Telegram is the same
-+                // for this administrator: the message must still go to the others.
-                 LogFailed(admin, e.Message);
-             }
+diff --git a/src/OpsBot/Services/ServiceCatalog.cs b/src/OpsBot/Services/ServiceCatalog.cs
+index 158b8c7..954b095 100644
+--- a/src/OpsBot/Services/ServiceCatalog.cs
++++ b/src/OpsBot/Services/ServiceCatalog.cs
+@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
+ namespace OpsBot.Services;
+ 
+ /// <summary>A service of the standard layout (README.md §2) and the parameters of its configs/service.env.</summary>
+-public sealed record ServiceDefinition(string Id, string Root, string Title, string Unit, string HealthUrl, string? VersionUrl)
++/// <param name="GithubRepo">GITHUB_REPO of service.env: owner/repo of the releases that ops-runner can download. Null: none.</param>
++public sealed record ServiceDefinition(string Id, string Root, string Title, string Unit, string HealthUrl, string? VersionUrl, string? GithubRepo = null)
+ {
+     public string ArtifactsDirectory => Path.Combine(Root, "artifacts");
+ 
+@@ -74,7 +75,8 @@ internal sealed partial class ServiceCatalog(IOptions<OpsOptions> options, ILogg
+                 values.GetValueOrDefault("TITLE") is { Length: > 0 } title ? title : id,
+                 values.GetValueOrDefault("UNIT") is { Length: > 0 } unit ? unit : id,
+                 health,
+-                values.GetValueOrDefault("VERSION_URL") is { Length: > 0 } version ? version : null);
++                values.GetValueOrDefault("VERSION_URL") is { Length: > 0 } version ? version : null,
++                values.GetValueOrDefault("GITHUB_REPO") is { Length: > 0 } repo ? repo : null);
          }
-diff --git a/src/OpsBot/Chat/Texts.cs b/src/OpsBot/Chat/Texts.cs
-index 5324d67..8b75481 100644
---- a/src/OpsBot/Chat/Texts.cs
-+++ b/src/OpsBot/Chat/Texts.cs
-@@ -159,6 +159,18 @@ internal sealed class Texts
-         };
-     }
+         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+         {
+diff --git a/template/service.env.example b/template/service.env.example
+index 532c4d8..090155f 100644
+--- a/template/service.env.example
++++ b/template/service.env.example
+@@ -19,3 +19,6 @@ HEALTH_TIMEOUT=60
+ KEEP_PREVIOUS=2
+ # The files of configs/ that each release gets as links, separated by spaces.
+ CONFIG_LINKS=appsettings.Production.json
++# Optional: owner/repo of the GitHub releases of this service. With it, ops-bot offers the button "Download the release"
++# and ops-runner downloads <id>-<VERSION>.tar.gz from the release v<VERSION> (README.md §10). Only root can change this file.
++GITHUB_REPO=owner/demo
+diff --git a/template/tests/deploy.test.sh b/template/tests/deploy.test.sh
+index c4e5128..0a82f6a 100644
+--- a/template/tests/deploy.test.sh
++++ b/template/tests/deploy.test.sh
+@@ -187,6 +187,60 @@ bash "$runner" > "$WORK/runner.txt" 2>&1
+ check "the runner rolls back" 0 "$(cat "$BOT/data/results/20261021100003-dddddd.done" 2>/dev/null)"
+ check "app shows v3.0.0.1" v3.0.0.1 "$(active)"
  
-+    // The start and the stop of the bot (LifecycleNotifier).
-+    public string BotStarted(string version) => T($"🟢 Бот запущено. Версія {version}.", $"🟢 The bot started. Version {version}.");
-+    public string PreviousVersion(string version) => T($"\nПопередня версія: {version}.", $"\nPrevious version: {version}.");
-+    public string PreviousRunCrashed(string version, string? since) => T(
-+        $"\n⚠️ Попередній запуск ({version}{(since is null ? "" : " з " + since)}) завершився без штатної зупинки: "
-+        + "збій, примусова зупинка або перезавантаження сервера. Деталі: <code>journalctl -u ops-bot</code>.",
-+        $"\n⚠️ The previous run ({version}{(since is null ? "" : " since " + since)}) did not stop correctly: "
-+        + "a crash, a forced stop or a restart of the server. Details: <code>journalctl -u ops-bot</code>.");
-+    public string BotStopping(string version, string? uptime) => T(
-+        $"🔴 Бот зупиняється (версія {version}{(uptime is null ? "" : ", працював " + uptime)}).",
-+        $"🔴 The bot is stopping (version {version}{(uptime is null ? "" : ", ran for " + uptime)}).");
++echo "ops-runner.sh fetch"
++# A local server plays GitHub: <base>/<owner>/<repo>/releases/download/v<VERSION>/<file>.
++GH=$WORK/gh
++GH_PORT=$((PORT + 1))
++release_dir() { echo "$GH/acme/demo/releases/download/v$1"; }
++publish() {
++    local version=$1 dir
++    dir=$(release_dir "$version")
++    mkdir -p "$dir"
++    artifact "$version" >/dev/null
++    mv "$ROOT/artifacts/$SERVICE-$version.tar.gz" "$ROOT/artifacts/$SERVICE-$version.tar.gz.sha256" "$dir/"
++}
++mkdir -p "$GH"
++setsid python3 -m http.server "$GH_PORT" --bind 127.0.0.1 --directory "$GH" >/dev/null 2>&1 &
++GH_PID=$!
++trap 'kill "$GH_PID" 2>/dev/null; cleanup' EXIT
++sleep 0.5
++export GITHUB_BASE=http://127.0.0.1:$GH_PORT GITHUB_PROTO==http
++echo "GITHUB_REPO=acme/demo" >> "$ROOT/configs/service.env"
++publish 3.0.0.5
++publish 3.0.0.6
++# The checksum of 3.0.0.6 does not match the file.
++echo "0000000000000000000000000000000000000000000000000000000000000000  $SERVICE-3.0.0.6.tar.gz" > "$(release_dir 3.0.0.6)/$SERVICE-3.0.0.6.tar.gz.sha256"
++fetch_result() { cat "$BOT/data/results/$1.done" 2>/dev/null; }
++fetch_code() { grep '^@result ' "$BOT/data/results/$1.log" | tail -n 1 | cut -d ' ' -f 2; }
 +
-     // The announcement of a new build from the GitHub webhook.
-     public string ReleaseAnnounced(string repository, string tag, string? commit)
-     {
-diff --git a/src/OpsBot/Options.cs b/src/OpsBot/Options.cs
-index 27c7a96..64da9f8 100644
---- a/src/OpsBot/Options.cs
-+++ b/src/OpsBot/Options.cs
-@@ -21,6 +21,9 @@ public sealed class BotOptions
- 
-     /// <summary>Optional proxy for the Bot API, for example <c>socks5://127.0.0.1:1080</c>.</summary>
-     public string? Proxy { get; set; }
++request 20261021100010-aaaa10 "fetch $SERVICE 3.0.0.5"
++request 20261021100011-aaaa11 "fetch $SERVICE 3.0.0.9"
++request 20261021100012-aaaa12 "fetch $SERVICE 3.0.0.6"
++request 20261021100013-aaaa13 "fetch $SERVICE 3.0.0.5;rm"
++request 20261021100014-aaaa14 "fetch other-svc 3.0.0.5"
++bash "$runner" > "$WORK/runner.txt" 2>&1
++check "fetch downloads the artifact" 0 "$(fetch_result 20261021100010-aaaa10)"
++check "the result of the download" ok "$(fetch_code 20261021100010-aaaa10)"
++check "the artifact and the checksum are in artifacts" "$SERVICE-3.0.0.5.tar.gz $SERVICE-3.0.0.5.tar.gz.sha256" \
++    "$(cd "$ROOT/artifacts" && ls | grep -F 3.0.0.5 | tr '\n' ' ' | sed 's/ $//')"
++check "the checksum of the downloaded artifact is correct" 0 "$(cd "$ROOT/artifacts" && sha256sum -c "$SERVICE-3.0.0.5.tar.gz.sha256" >/dev/null 2>&1; echo $?)"
++check "a missing release is an error" 1 "$(fetch_result 20261021100011-aaaa11)"
++check "the result of a missing release" download "$(fetch_code 20261021100011-aaaa11)"
++check "a wrong checksum is an error" 1 "$(fetch_result 20261021100012-aaaa12)"
++check "the result of a wrong checksum" checksum "$(fetch_code 20261021100012-aaaa12)"
++check "a wrong download leaves nothing in artifacts" "" "$(ls -A "$ROOT/artifacts" | grep -F 3.0.0.6)"
++check "a wrong version in fetch" 126 "$(fetch_result 20261021100013-aaaa13)"
++check "a fetch of a service that is not allowed" 126 "$(fetch_result 20261021100014-aaaa14)"
++check "no temporary directory stays" "" "$(ls /tmp | grep -F ops-fetch.)"
 +
-+    /// <summary>Send a message to the administrators when the bot starts and stops (the tests do not do this).</summary>
-+    public bool NotifyLifecycle { get; set; } = true;
- }
- 
- /// <summary>The services on this host (section <c>Ops</c>, README.md §2).</summary>
-diff --git a/src/OpsBot/ServiceCollectionExtensions.cs b/src/OpsBot/ServiceCollectionExtensions.cs
-index 933e6ed..b5adf79 100644
---- a/src/OpsBot/ServiceCollectionExtensions.cs
-+++ b/src/OpsBot/ServiceCollectionExtensions.cs
-@@ -59,6 +59,7 @@ public static partial class ServiceCollectionExtensions
-         services.AddHostedService<ResultWatcher>();
-         services.AddHostedService<ServiceMonitor>();
-         services.AddHostedService<ReachabilityWorker>();
-+        services.AddHostedService<LifecycleNotifier>();
-         return services;
-     }
- 
++# Without GITHUB_REPO in service.env, the request does not download.
++sed -i '/^GITHUB_REPO=/d' "$ROOT/configs/service.env"
++request 20261021100015-aaaa15 "fetch $SERVICE 3.0.0.5"
++bash "$runner" > "$WORK/runner.txt" 2>&1
++check "fetch without GITHUB_REPO is an error" 1 "$(fetch_result 20261021100015-aaaa15)"
++check "the result without GITHUB_REPO" no-repo "$(fetch_code 20261021100015-aaaa15)"
++unset GITHUB_BASE GITHUB_PROTO
++
+ if (( FAILED )); then
+     echo "FAILED"
+     echo "--- the last output of deploy.sh:"
 diff --git a/tests/OpsBot.Tests/BotTests.cs b/tests/OpsBot.Tests/BotTests.cs
-index a1c20a1..6328ec9 100644
+index 6328ec9..f6fd42e 100644
 --- a/tests/OpsBot.Tests/BotTests.cs
 +++ b/tests/OpsBot.Tests/BotTests.cs
-@@ -41,6 +41,7 @@ public sealed class BotTests : IAsyncLifetime
-             builder.UseSetting("Bot:WebhookSecret", Secret);
-             builder.UseSetting("Bot:AdminIds:0", Admin.ToString());
-             builder.UseSetting("Ops:MonitorInterval", "01:00:00");
-+            builder.UseSetting("Bot:NotifyLifecycle", "false");
-             builder.UseSetting("GitHub:WebhookSecret", GitHubSecret);
-             builder.UseSetting("GitHub:Repository", GitHubRepository);
-             foreach (var (key, value) in host.Settings)
-diff --git a/tests/OpsBot.Tests/LifecycleNotifierTests.cs b/tests/OpsBot.Tests/LifecycleNotifierTests.cs
-new file mode 100644
-index 0000000..4ec1e50
---- /dev/null
-+++ b/tests/OpsBot.Tests/LifecycleNotifierTests.cs
-@@ -0,0 +1,136 @@
-+using Microsoft.Extensions.Logging.Abstractions;
-+using Microsoft.Extensions.Options;
-+using Microsoft.Extensions.Time.Testing;
-+using OpsBot.Chat;
-+using Telegram.Bot;
-+
-+namespace OpsBot.Tests;
-+
-+/// <summary>The start and stop messages to the administrators, and the message about a run without a correct stop.</summary>
-+public sealed class LifecycleNotifierTests : IDisposable
-+{
-+    private const long Admin = 1;
-+
-+    private readonly HostLayout host = new();
-+    private readonly FakeBotApi telegram = new();
-+    private readonly FakeTimeProvider time = new(new DateTimeOffset(2026, 11, 5, 9, 0, 0, TimeSpan.Zero));
-+
-+    public void Dispose() => host.Dispose();
-+
-+    /// <summary>The time of the crash in the zone of the bot. The zone may be UTC where the system has no Europe/Kyiv.</summary>
-+    private static string CrashTime { get; } =
-+        Texts.Date(new DateTimeOffset(2026, 11, 5, 5, 0, 0, TimeSpan.Zero), BotHandler.FindZone("Europe/Kyiv"));
-+
-+    private string MarkFile => Path.Combine(host.State, "lifecycle");
-+
+@@ -90,6 +90,7 @@ public sealed class BotTests : IAsyncLifetime
+         await SendAsync(Message(Stranger, "/proxy"));
+         await SendAsync(Callback(Stranger, "D:demo:1.0.0.12"));
+         await SendAsync(Callback(Stranger, "px:run"));
++        await SendAsync(Callback(Stranger, "f:demo:1.0.0.13"));
+         await telegram.WaitAsync("answerCallbackQuery");
+         Assert.Empty(Directory.GetFiles(host.Requests));
+         Assert.Empty(proxyCheck.Starts);
+@@ -192,6 +193,91 @@ public sealed class BotTests : IAsyncLifetime
+         Assert.Equal(1, telegram.Count("sendMessage"));
+     }
+ 
 +    [Fact]
-+    public async Task Start_and_stop_send_messages_and_keep_the_mark()
++    public async Task TheAnnouncement_OffersToDownloadTheRelease()
 +    {
-+        var ct = TestContext.Current.CancellationToken;
-+        var notifier = Create();
++        using (var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
++        {
++            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        }
 +
-+        await notifier.StartedAsync(ct);
-+        var start = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.Equal($"🟢 Бот запущено. Версія {AppVersion.Current}.", start);
-+        Assert.StartsWith($"running|{AppVersion.Current}|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
++        // The repository is GITHUB_REPO of the service "demo": the button asks ops-runner to download the artifact.
++        var announcement = await telegram.WaitAsync("sendMessage");
++        Assert.Contains("Натисніть кнопку, щоб завантажити артефакт на хост", announcement.Text);
++        Assert.Equal(["⬇️ Завантажити реліз 1.0.0.13"], Buttons(announcement, "inline_keyboard"));
++        Assert.Contains("\"callback_data\":\"f:demo:1.0.0.13\"", announcement.Body);
 +
-+        time.Advance(new TimeSpan(2, 5, 0));
-+        await notifier.StoppingAsync(ct);
-+        Assert.Equal($"🔴 Бот зупиняється (версія {AppVersion.Current}, працював 2 год 5 хв).", telegram.SentTo(Admin).Last().Text);
-+        Assert.StartsWith($"stopped|{AppVersion.Current}|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
-+
-+        // A second stop of the host sends nothing.
-+        await notifier.StoppingAsync(ct);
-+        Assert.Equal(2, telegram.SentTo(Admin).Count);
-+
-+        // A start after a correct stop: no warning about a crash.
-+        var next = Create();
-+        await next.StartedAsync(ct);
-+        Assert.Equal($"🟢 Бот запущено. Версія {AppVersion.Current}.", telegram.SentTo(Admin).Last().Text);
++        // The artifact 1.0.0.12 is on the host already, and 1.0.0.11 is the active version: no button.
++        foreach (var tag in new[] { "v1.0.0.12", "v1.0.0.11" })
++        {
++            using var other = await PostGitHubAsync("release", ReleaseJson(tag));
++            var plain = await telegram.WaitAsync("sendMessage");
++            Assert.Contains("Покладіть артефакт у artifacts/ сервісу", plain.Text);
++            Assert.DoesNotContain("inline_keyboard", plain.Body);
++        }
 +    }
 +
 +    [Fact]
-+    public async Task A_crash_is_reported_once_and_a_crash_loop_is_quiet()
++    public async Task TheDownloadButton_MakesTheRequestAndAnnouncesTheArtifact()
 +    {
-+        var ct = TestContext.Current.CancellationToken;
-+        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
++        await SendAsync(Callback(Admin, "f:demo:1.0.0.13"));
++        Assert.Contains("Завантаження <b>Demo service</b> 1.0.0.13 з GitHub у черзі", (await telegram.WaitAsync("editMessageText")).Text);
++        var request = Assert.Single(Directory.GetFiles(host.Requests, "*.req"));
++        Assert.Equal("fetch demo 1.0.0.13\n", File.ReadAllText(request));
 +
-+        await Create().StartedAsync(ct);
-+        var start = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.StartsWith("🟢 Бот запущено", start, StringComparison.Ordinal);
-+        Assert.Contains("Попередня версія: 1.0.0.1", start, StringComparison.Ordinal);
-+        Assert.Contains($"Попередній запуск (1.0.0.1 з {CrashTime}) завершився без штатної зупинки", start, StringComparison.Ordinal);
-+        Assert.Contains("journalctl -u ops-bot", start, StringComparison.Ordinal);
++        // A second press while the request waits.
++        await telegram.WaitAsync("answerCallbackQuery");
++        await SendAsync(Callback(Admin, "f:demo:1.0.0.13"));
++        Assert.Equal("Для цього сервісу вже виконується запит.", (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
 +
-+        // A crash again soon after the message (a crash loop): the next start does not send a message again.
-+        time.Advance(TimeSpan.FromMinutes(1));
-+        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
-+        await Create().StartedAsync(ct);
-+        Assert.Single(telegram.SentTo(Admin));
++        // ops-runner: the artifact is in artifacts/. The bot sends the message about a new artifact with the button «Розгорнути»
++        // and ServiceMonitor does not repeat it.
++        host.Artifact("demo", "1.0.0.13", (13, "Нова зміна", "A new change"));
++        var id = Path.GetFileNameWithoutExtension(request);
++        File.Delete(request);
++        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".log"), "Завантажую demo-1.0.0.13.tar.gz з AndriiZ/ops-bot.\n@result ok demo-1.0.0.13.tar.gz\n", Token);
++        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".done"), "0\n", Token);
 +
-+        // After the quiet period, the message comes again.
-+        time.Advance(TimeSpan.FromMinutes(15));
-+        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
-+        await Create().StartedAsync(ct);
-+        Assert.Equal(2, telegram.SentTo(Admin).Count);
++        var arrived = await telegram.WaitAsync("sendMessage");
++        Assert.Contains("📦 <b>Demo service</b>: новий артефакт 1.0.0.13 (працює 1.0.0.11).", arrived.Text);
++        Assert.Contains("\"callback_data\":\"d:demo:1.0.0.13\"", arrived.Body);
++        Assert.Contains("1.0.0.13", File.ReadAllText(Path.Combine(host.State, "reported-artifacts")));
++        Assert.Empty(Directory.GetFiles(host.Results));
 +    }
 +
 +    [Fact]
-+    public async Task The_message_comes_in_the_language_of_the_administrator()
++    public async Task AFailedDownload_ShowsTheCause()
 +    {
-+        var ct = TestContext.Current.CancellationToken;
-+        new AdminLanguages(Options.Create(new OpsOptions { StateDirectory = host.State })).Set(Admin, Language.En);
-+        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
-+        var notifier = Create();
++        await SendAsync(Callback(Admin, "f:demo:1.0.0.13", "en"));
++        await telegram.WaitAsync("editMessageText");
++        var request = Assert.Single(Directory.GetFiles(host.Requests, "*.req"));
++        var id = Path.GetFileNameWithoutExtension(request);
++        File.Delete(request);
++        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".log"),
++            "@result download demo-1.0.0.13.tar.gz: curl: (22) The requested URL returned error: 404\n", Token);
++        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".done"), "1\n", Token);
 +
-+        await notifier.StartedAsync(ct);
-+        var start = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.StartsWith("🟢 The bot started.", start, StringComparison.Ordinal);
-+        Assert.Contains("Previous version: 1.0.0.1", start, StringComparison.Ordinal);
-+        Assert.Contains($"The previous run (1.0.0.1 since {CrashTime}) did not stop correctly", start, StringComparison.Ordinal);
-+
-+        time.Advance(TimeSpan.FromMinutes(45));
-+        await notifier.StoppingAsync(ct);
-+        Assert.Contains("ran for 45 min", telegram.SentTo(Admin).Last().Text, StringComparison.Ordinal);
++        var result = await telegram.WaitAsync("sendMessage");
++        Assert.Contains("❌ <b>Demo service</b>: cannot download the release 1.0.0.13.", result.Text);
++        Assert.Contains("Cause: cannot download the release from GitHub: <code>demo-1.0.0.13.tar.gz: curl: (22) The requested URL returned error: 404</code>", result.Text);
++        Assert.DoesNotContain("changes", result.Text, StringComparison.OrdinalIgnoreCase);
++        // A failure has no button «Deploy».
++        Assert.Equal(["📊 Demo service"], Buttons(result, "inline_keyboard"));
 +    }
 +
-+    [Fact]
-+    public async Task Switched_off_it_sends_nothing_and_writes_no_mark()
++    [Theory]
++    [InlineData("f:demo:1.0.0.12", "Артефакт уже на хості.")]
++    [InlineData("f:demo:1.0.0.11", "Стан змінився, оновіть картку.")]
++    [InlineData("f:other:1.0.0.13", "Сервісу немає в списку.")]
++    [InlineData("f:demo:1.0.0.1;rm", "Сервісу немає в списку.")]
++    public async Task TheDownloadButton_RefusesAWrongTarget(string data, string answer)
 +    {
-+        var ct = TestContext.Current.CancellationToken;
-+        var notifier = Create(notify: false);
++        await SendAsync(Callback(Admin, data));
 +
-+        await notifier.StartedAsync(ct);
-+        await notifier.StoppingAsync(ct);
-+
-+        Assert.Empty(telegram.SentTo(Admin));
-+        Assert.False(File.Exists(MarkFile));
++        Assert.Equal(answer, (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
++        Assert.Empty(Directory.GetFiles(host.Requests));
 +    }
 +
-+    [Fact]
-+    public async Task A_failure_of_Telegram_does_not_stop_the_start()
-+    {
-+        var ct = TestContext.Current.CancellationToken;
-+        var notifier = Create(handler: new ThrowingHandler());
-+
-+        await notifier.StartedAsync(ct);
-+        await notifier.StoppingAsync(ct);
-+
-+        Assert.StartsWith("stopped|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
-+    }
-+
-+    private LifecycleNotifier Create(bool notify = true, HttpMessageHandler? handler = null)
-+    {
-+        var bot = new TelegramBotClient("123456:TEST", new HttpClient(handler ?? telegram));
-+        var botOptions = Options.Create(new BotOptions { AdminIds = [Admin], NotifyLifecycle = notify });
-+        var opsOptions = Options.Create(new OpsOptions { StateDirectory = host.State, TimeZone = "Europe/Kyiv" });
-+        var notifier = new Notifier(bot, botOptions, new AdminLanguages(opsOptions), NullLogger<Notifier>.Instance);
-+        return new LifecycleNotifier(notifier, time, botOptions, opsOptions, NullLogger<LifecycleNotifier>.Instance);
-+    }
-+
-+    private sealed class ThrowingHandler : HttpMessageHandler
-+    {
-+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-+            throw new HttpRequestException("Connection refused");
-+    }
-+}
+     [Fact]
+     public async Task TheAnnouncement_InTheLanguageOfTheAdministrator()
+     {
+diff --git a/tests/OpsBot.Tests/HostLayout.cs b/tests/OpsBot.Tests/HostLayout.cs
+index 8201771..cab83e0 100644
+--- a/tests/OpsBot.Tests/HostLayout.cs
++++ b/tests/OpsBot.Tests/HostLayout.cs
+@@ -52,6 +52,7 @@ public sealed class HostLayout : IDisposable
+             UNIT={id}
+             HEALTH_URL=http://health.test/{id}
+             VERSION_URL=http://health.test/{id}
++            GITHUB_REPO=AndriiZ/ops-bot
+             """);
+         foreach (var version in releases)
+         {

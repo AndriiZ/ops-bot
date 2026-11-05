@@ -52,6 +52,7 @@ public sealed class HostLayout : IDisposable
             UNIT={id}
             HEALTH_URL=http://health.test/{id}
             VERSION_URL=http://health.test/{id}
+            GITHUB_REPO=AndriiZ/ops-bot
             """);
         foreach (var version in releases)
         {

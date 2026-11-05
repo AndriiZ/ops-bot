@@ -155,7 +155,7 @@ internal static partial class GitHubWebhookEndpoint
 }
 
 /// <summary>Announces a new GitHub release to the administrators, each in the own language. One announcement for each release.</summary>
-internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOptions> options)
+internal sealed class ReleaseAnnouncements(Notifier notifier, ServiceCatalog catalog, ServiceInspector inspector, IOptions<OpsOptions> options)
 {
     private readonly SemaphoreSlim gate = new(1, 1);
 
@@ -182,12 +182,31 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOption
             Directory.CreateDirectory(options.Value.StateDirectory);
             // The last 200 lines are enough: GitHub sends the same event again only after a failure.
             File.WriteAllLines(AnnouncedFile, announced.TakeLast(200));
-            await notifier.BroadcastAsync(t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes), cancellationToken);
+            var fetchService = await FetchServiceAsync(repository, tag, cancellationToken);
+            await notifier.BroadcastAsync(
+                t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes, fetchService), cancellationToken);
             return true;
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    /// <summary>
+    /// The id of the service whose GITHUB_REPO is this repository, when the button «Завантажити реліз» makes sense:
+    /// the release is newer than the active version and its artifact is not in artifacts/ yet. Else null.
+    /// </summary>
+    private async Task<string?> FetchServiceAsync(string repository, string tag, CancellationToken cancellationToken)
+    {
+        var service = catalog.All().FirstOrDefault(s => string.Equals(s.GithubRepo, repository, StringComparison.OrdinalIgnoreCase));
+        if (service is null)
+        {
+            return null;
+        }
+
+        var version = tag[1..];
+        var state = await inspector.InspectAsync(service, cancellationToken);
+        return ReleaseVersion.IsNewer(version, state.Active) && !state.Artifacts.Contains(version) ? service.Id : null;
     }
 }

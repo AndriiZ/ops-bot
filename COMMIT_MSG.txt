@@ -1,17 +1,21 @@
-Tell the administrators when the bot starts and stops
+Add the button "Download the release" to the announcement from GitHub
 
-LifecycleNotifier (ported from tg-osbb) sends a message on the start and on
-the stop of the bot, each in the language of the administrator. The file
-data/state/lifecycle keeps a "running" mark: when it stays after the previous
-run, the start message says that run did not stop correctly (a crash, a kill,
-a restart of the server). In a crash loop the start message comes once in
-15 minutes. The stop message has a time limit of 5 seconds. A failed send to
-Telegram never stops the start or the stop. Bot:NotifyLifecycle turns it off.
+When a service has GITHUB_REPO=owner/repo in configs/service.env and the
+announced release is newer than the active version and its artifact is not
+in artifacts/, the announcement has the button f:<id>:<version>. The press
+writes the request "fetch <id> <VERSION>". ops-runner (root) downloads
+<id>-<VERSION>.tar.gz and .sha256 from the GitHub release v<VERSION> into
+artifacts/: through a temporary directory, with the checksum check, and with
+the .sha256 file last. The repository comes from service.env (only root can
+change it), never from the request. New result codes: no-repo, download,
+no-artifacts (Texts.Reason and README.md section 4).
 
-Notifier now catches every RequestException, not only ApiRequestException:
-a network failure to Telegram for one administrator must not stop the
-message to the others.
+After a good download the administrators get the usual message about a new
+artifact with the changes and the button "Deploy". ReportedArtifacts keeps
+the reported artifacts for ServiceMonitor and ResultWatcher, so one artifact
+gives one message. A failure shows the cause. The new fetch tests run in
+template/tests/deploy.test.sh against a local server instead of GitHub.
 
-Change-uk: Бот повідомляє адміністраторів про запуск і зупинку (з попередженням, якщо попередній запуск завершився без штатної зупинки)
-Change-en: The bot tells the administrators when it starts and stops (with a warning if the previous run did not stop correctly)
+Change-uk: Кнопка «Завантажити реліз» у сповіщенні про реліз GitHub: ops-runner завантажує артефакт у artifacts/ сервісу (потрібен GITHUB_REPO у service.env)
+Change-en: The button "Download the release" in the GitHub release announcement: ops-runner downloads the artifact into artifacts/ of the service (GITHUB_REPO in service.env is necessary)
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>

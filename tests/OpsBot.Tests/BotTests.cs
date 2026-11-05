@@ -90,6 +90,7 @@ public sealed class BotTests : IAsyncLifetime
         await SendAsync(Message(Stranger, "/proxy"));
         await SendAsync(Callback(Stranger, "D:demo:1.0.0.12"));
         await SendAsync(Callback(Stranger, "px:run"));
+        await SendAsync(Callback(Stranger, "f:demo:1.0.0.13"));
         await telegram.WaitAsync("answerCallbackQuery");
         Assert.Empty(Directory.GetFiles(host.Requests));
         Assert.Empty(proxyCheck.Starts);
@@ -190,6 +191,91 @@ public sealed class BotTests : IAsyncLifetime
 
         await Task.Delay(300, Token);
         Assert.Equal(1, telegram.Count("sendMessage"));
+    }
+
+    [Fact]
+    public async Task TheAnnouncement_OffersToDownloadTheRelease()
+    {
+        using (var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        // The repository is GITHUB_REPO of the service "demo": the button asks ops-runner to download the artifact.
+        var announcement = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("Натисніть кнопку, щоб завантажити артефакт на хост", announcement.Text);
+        Assert.Equal(["⬇️ Завантажити реліз 1.0.0.13"], Buttons(announcement, "inline_keyboard"));
+        Assert.Contains("\"callback_data\":\"f:demo:1.0.0.13\"", announcement.Body);
+
+        // The artifact 1.0.0.12 is on the host already, and 1.0.0.11 is the active version: no button.
+        foreach (var tag in new[] { "v1.0.0.12", "v1.0.0.11" })
+        {
+            using var other = await PostGitHubAsync("release", ReleaseJson(tag));
+            var plain = await telegram.WaitAsync("sendMessage");
+            Assert.Contains("Покладіть артефакт у artifacts/ сервісу", plain.Text);
+            Assert.DoesNotContain("inline_keyboard", plain.Body);
+        }
+    }
+
+    [Fact]
+    public async Task TheDownloadButton_MakesTheRequestAndAnnouncesTheArtifact()
+    {
+        await SendAsync(Callback(Admin, "f:demo:1.0.0.13"));
+        Assert.Contains("Завантаження <b>Demo service</b> 1.0.0.13 з GitHub у черзі", (await telegram.WaitAsync("editMessageText")).Text);
+        var request = Assert.Single(Directory.GetFiles(host.Requests, "*.req"));
+        Assert.Equal("fetch demo 1.0.0.13\n", File.ReadAllText(request));
+
+        // A second press while the request waits.
+        await telegram.WaitAsync("answerCallbackQuery");
+        await SendAsync(Callback(Admin, "f:demo:1.0.0.13"));
+        Assert.Equal("Для цього сервісу вже виконується запит.", (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
+
+        // ops-runner: the artifact is in artifacts/. The bot sends the message about a new artifact with the button «Розгорнути»
+        // and ServiceMonitor does not repeat it.
+        host.Artifact("demo", "1.0.0.13", (13, "Нова зміна", "A new change"));
+        var id = Path.GetFileNameWithoutExtension(request);
+        File.Delete(request);
+        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".log"), "Завантажую demo-1.0.0.13.tar.gz з AndriiZ/ops-bot.\n@result ok demo-1.0.0.13.tar.gz\n", Token);
+        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".done"), "0\n", Token);
+
+        var arrived = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("📦 <b>Demo service</b>: новий артефакт 1.0.0.13 (працює 1.0.0.11).", arrived.Text);
+        Assert.Contains("\"callback_data\":\"d:demo:1.0.0.13\"", arrived.Body);
+        Assert.Contains("1.0.0.13", File.ReadAllText(Path.Combine(host.State, "reported-artifacts")));
+        Assert.Empty(Directory.GetFiles(host.Results));
+    }
+
+    [Fact]
+    public async Task AFailedDownload_ShowsTheCause()
+    {
+        await SendAsync(Callback(Admin, "f:demo:1.0.0.13", "en"));
+        await telegram.WaitAsync("editMessageText");
+        var request = Assert.Single(Directory.GetFiles(host.Requests, "*.req"));
+        var id = Path.GetFileNameWithoutExtension(request);
+        File.Delete(request);
+        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".log"),
+            "@result download demo-1.0.0.13.tar.gz: curl: (22) The requested URL returned error: 404\n", Token);
+        await File.WriteAllTextAsync(Path.Combine(host.Results, id + ".done"), "1\n", Token);
+
+        var result = await telegram.WaitAsync("sendMessage");
+        Assert.Contains("❌ <b>Demo service</b>: cannot download the release 1.0.0.13.", result.Text);
+        Assert.Contains("Cause: cannot download the release from GitHub: <code>demo-1.0.0.13.tar.gz: curl: (22) The requested URL returned error: 404</code>", result.Text);
+        Assert.DoesNotContain("changes", result.Text, StringComparison.OrdinalIgnoreCase);
+        // A failure has no button «Deploy».
+        Assert.Equal(["📊 Demo service"], Buttons(result, "inline_keyboard"));
+    }
+
+    [Theory]
+    [InlineData("f:demo:1.0.0.12", "Артефакт уже на хості.")]
+    [InlineData("f:demo:1.0.0.11", "Стан змінився, оновіть картку.")]
+    [InlineData("f:other:1.0.0.13", "Сервісу немає в списку.")]
+    [InlineData("f:demo:1.0.0.1;rm", "Сервісу немає в списку.")]
+    public async Task TheDownloadButton_RefusesAWrongTarget(string data, string answer)
+    {
+        await SendAsync(Callback(Admin, data));
+
+        Assert.Equal(answer, (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
+        Assert.Empty(Directory.GetFiles(host.Requests));
     }
 
     [Fact]

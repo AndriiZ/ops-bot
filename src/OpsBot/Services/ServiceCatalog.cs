@@ -4,7 +4,8 @@ using Microsoft.Extensions.Options;
 namespace OpsBot.Services;
 
 /// <summary>A service of the standard layout (README.md §2) and the parameters of its configs/service.env.</summary>
-public sealed record ServiceDefinition(string Id, string Root, string Title, string Unit, string HealthUrl, string? VersionUrl)
+/// <param name="GithubRepo">GITHUB_REPO of service.env: owner/repo of the releases that ops-runner can download. Null: none.</param>
+public sealed record ServiceDefinition(string Id, string Root, string Title, string Unit, string HealthUrl, string? VersionUrl, string? GithubRepo = null)
 {
     public string ArtifactsDirectory => Path.Combine(Root, "artifacts");
 
@@ -74,7 +75,8 @@ internal sealed partial class ServiceCatalog(IOptions<OpsOptions> options, ILogg
                 values.GetValueOrDefault("TITLE") is { Length: > 0 } title ? title : id,
                 values.GetValueOrDefault("UNIT") is { Length: > 0 } unit ? unit : id,
                 health,
-                values.GetValueOrDefault("VERSION_URL") is { Length: > 0 } version ? version : null);
+                values.GetValueOrDefault("VERSION_URL") is { Length: > 0 } version ? version : null,
+                values.GetValueOrDefault("GITHUB_REPO") is { Length: > 0 } repo ? repo : null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

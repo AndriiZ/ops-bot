@@ -9,6 +9,9 @@ public enum DeployAction
 {
     Deploy,
     Rollback,
+
+    /// <summary>ops-runner downloads the artifact of a GitHub release into artifacts/ of the service.</summary>
+    Fetch,
 }
 
 /// <summary>
@@ -55,7 +58,7 @@ internal sealed partial class DeployRequests(IOptions<OpsOptions> options, TimeP
             // The name with a dot and .tmp does not match ops-runner.path; the rename gives the full file in one step.
             var directory = options.Value.RequestsDirectory;
             var temporary = Path.Combine(directory, $".{id}.tmp");
-            var verb = action == DeployAction.Deploy ? "deploy" : "rollback";
+            var verb = action switch { DeployAction.Deploy => "deploy", DeployAction.Rollback => "rollback", _ => "fetch" };
             File.WriteAllText(temporary, $"{verb} {service} {version}\n");
             File.Move(temporary, Path.Combine(directory, id + ".req"));
             return request;

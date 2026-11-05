@@ -13,6 +13,7 @@ internal sealed partial class ServiceMonitor(
     ServiceInspector inspector,
     ChangeReader changes,
     DeployRequests requests,
+    ReportedArtifacts reported,
     Notifier notifier,
     IOptions<OpsOptions> options,
     TimeProvider time,
@@ -20,8 +21,6 @@ internal sealed partial class ServiceMonitor(
 {
     private readonly Dictionary<string, int> failures = [];
     private readonly HashSet<string> down = [];
-
-    private string ReportedFile => Path.Combine(options.Value.StateDirectory, "reported-artifacts");
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -41,8 +40,6 @@ internal sealed partial class ServiceMonitor(
 
     internal async Task CheckAsync(CancellationToken cancellationToken)
     {
-        var reported = File.Exists(ReportedFile) ? File.ReadAllLines(ReportedFile).ToHashSet() : [];
-        var reportedCount = reported.Count;
         var busy = requests.Pending().Select(p => p.Service).ToHashSet();
         foreach (var service in catalog.All())
         {
@@ -65,18 +62,11 @@ internal sealed partial class ServiceMonitor(
                 }
             }
 
-            if (state.NewArtifact is { } version && reported.Add($"{service.Id} {version}"))
+            if (state.NewArtifact is { } version && reported.TryAdd(service.Id, version))
             {
                 var list = changes.ForDeploy(service, state.Active, version);
                 await notifier.BroadcastAsync(t => Cards.ArtifactArrived(t, state, version, list), cancellationToken);
             }
-        }
-
-        if (reported.Count != reportedCount)
-        {
-            Directory.CreateDirectory(options.Value.StateDirectory);
-            // The last 500 lines are enough: deploy.sh removes the old artifacts.
-            File.WriteAllLines(ReportedFile, reported.TakeLast(500));
         }
     }
 

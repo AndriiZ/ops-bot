@@ -187,6 +187,60 @@ bash "$runner" > "$WORK/runner.txt" 2>&1
 check "the runner rolls back" 0 "$(cat "$BOT/data/results/20261021100003-dddddd.done" 2>/dev/null)"
 check "app shows v3.0.0.1" v3.0.0.1 "$(active)"
 
+echo "ops-runner.sh fetch"
+# A local server plays GitHub: <base>/<owner>/<repo>/releases/download/v<VERSION>/<file>.
+GH=$WORK/gh
+GH_PORT=$((PORT + 1))
+release_dir() { echo "$GH/acme/demo/releases/download/v$1"; }
+publish() {
+    local version=$1 dir
+    dir=$(release_dir "$version")
+    mkdir -p "$dir"
+    artifact "$version" >/dev/null
+    mv "$ROOT/artifacts/$SERVICE-$version.tar.gz" "$ROOT/artifacts/$SERVICE-$version.tar.gz.sha256" "$dir/"
+}
+mkdir -p "$GH"
+setsid python3 -m http.server "$GH_PORT" --bind 127.0.0.1 --directory "$GH" >/dev/null 2>&1 &
+GH_PID=$!
+trap 'kill "$GH_PID" 2>/dev/null; cleanup' EXIT
+sleep 0.5
+export GITHUB_BASE=http://127.0.0.1:$GH_PORT GITHUB_PROTO==http
+echo "GITHUB_REPO=acme/demo" >> "$ROOT/configs/service.env"
+publish 3.0.0.5
+publish 3.0.0.6
+# The checksum of 3.0.0.6 does not match the file.
+echo "0000000000000000000000000000000000000000000000000000000000000000  $SERVICE-3.0.0.6.tar.gz" > "$(release_dir 3.0.0.6)/$SERVICE-3.0.0.6.tar.gz.sha256"
+fetch_result() { cat "$BOT/data/results/$1.done" 2>/dev/null; }
+fetch_code() { grep '^@result ' "$BOT/data/results/$1.log" | tail -n 1 | cut -d ' ' -f 2; }
+
+request 20261021100010-aaaa10 "fetch $SERVICE 3.0.0.5"
+request 20261021100011-aaaa11 "fetch $SERVICE 3.0.0.9"
+request 20261021100012-aaaa12 "fetch $SERVICE 3.0.0.6"
+request 20261021100013-aaaa13 "fetch $SERVICE 3.0.0.5;rm"
+request 20261021100014-aaaa14 "fetch other-svc 3.0.0.5"
+bash "$runner" > "$WORK/runner.txt" 2>&1
+check "fetch downloads the artifact" 0 "$(fetch_result 20261021100010-aaaa10)"
+check "the result of the download" ok "$(fetch_code 20261021100010-aaaa10)"
+check "the artifact and the checksum are in artifacts" "$SERVICE-3.0.0.5.tar.gz $SERVICE-3.0.0.5.tar.gz.sha256" \
+    "$(cd "$ROOT/artifacts" && ls | grep -F 3.0.0.5 | tr '\n' ' ' | sed 's/ $//')"
+check "the checksum of the downloaded artifact is correct" 0 "$(cd "$ROOT/artifacts" && sha256sum -c "$SERVICE-3.0.0.5.tar.gz.sha256" >/dev/null 2>&1; echo $?)"
+check "a missing release is an error" 1 "$(fetch_result 20261021100011-aaaa11)"
+check "the result of a missing release" download "$(fetch_code 20261021100011-aaaa11)"
+check "a wrong checksum is an error" 1 "$(fetch_result 20261021100012-aaaa12)"
+check "the result of a wrong checksum" checksum "$(fetch_code 20261021100012-aaaa12)"
+check "a wrong download leaves nothing in artifacts" "" "$(ls -A "$ROOT/artifacts" | grep -F 3.0.0.6)"
+check "a wrong version in fetch" 126 "$(fetch_result 20261021100013-aaaa13)"
+check "a fetch of a service that is not allowed" 126 "$(fetch_result 20261021100014-aaaa14)"
+check "no temporary directory stays" "" "$(ls /tmp | grep -F ops-fetch.)"
+
+# Without GITHUB_REPO in service.env, the request does not download.
+sed -i '/^GITHUB_REPO=/d' "$ROOT/configs/service.env"
+request 20261021100015-aaaa15 "fetch $SERVICE 3.0.0.5"
+bash "$runner" > "$WORK/runner.txt" 2>&1
+check "fetch without GITHUB_REPO is an error" 1 "$(fetch_result 20261021100015-aaaa15)"
+check "the result without GITHUB_REPO" no-repo "$(fetch_code 20261021100015-aaaa15)"
+unset GITHUB_BASE GITHUB_PROTO
+
 if (( FAILED )); then
     echo "FAILED"
     echo "--- the last output of deploy.sh:"

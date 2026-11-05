@@ -58,6 +58,7 @@ Telegram ◀──▶ ops-bot (без root) ────────┤ чита
 | `HEALTH_TIMEOUT` | Секунд на смоктест (60) |
 | `KEEP_PREVIOUS` | Скільки попередніх релізів лишати (2) |
 | `CONFIG_LINKS` | Файли з `configs/`, які кожен реліз отримує посиланням |
+| `GITHUB_REPO` | Необов'язково: `owner/repo` релізів сервісу на GitHub. З ним у сповіщенні про реліз є кнопка «Завантажити реліз», а `ops-runner` завантажує артефакт (§10). Лише публічний репозиторій; файл змінює тільки root |
 
 **Юніт systemd** — [приклад](template/app.service.example): `WorkingDirectory` і `ExecStart` через `/opt/<id>/app`, `ConditionPathExists` на виконуваний файл (до першого деплою сервіс не стартує), `ReadWritePaths=/opt/<id>/data`, решта файлової системи лише для читання.
 
@@ -116,8 +117,11 @@ Co-Authored-By: …
 | `rolled-back`, `first-failed`, `both-failed`, `target-failed` | смоктест не пройдено (з деталями: юніт не активний, health не 2xx, інша версія) |
 | `no-active`, `no-previous`, `no-release` | для відкату немає релізу |
 | `rejected`, `timeout` | `ops-runner` відхилив запит / деплой довше 30 хвилин |
+| `no-repo`, `download`, `no-artifacts` | завантаження релізу (`fetch`): у `service.env` немає `GITHUB_REPO` / не вдалося завантажити файл з GitHub (з деталями, наприклад HTTP 404) / немає каталогу `artifacts/` чи запису в нього |
 
-**ops-runner** обробляє `data/requests/*.req` — один рядок `deploy <id> <VERSION>` чи `rollback <id> <VERSION|->`. Він відхиляє (код 126) застарілий запит (понад 15 хвилин), сервіс поза `configs/services`, неправильну версію, `deploy.sh`, який може змінити не лише root. Результат — `data/results/<id>.log` і `<id>.done`.
+**ops-runner** обробляє `data/requests/*.req` — один рядок `deploy <id> <VERSION>`, `rollback <id> <VERSION|->` чи `fetch <id> <VERSION>`. Він відхиляє (код 126) застарілий запит (понад 15 хвилин), сервіс поза `configs/services`, неправильну версію, `deploy.sh`, який може змінити не лише root. Результат — `data/results/<id>.log` і `<id>.done`.
+
+`fetch` завантажує артефакт релізу GitHub `v<VERSION>` у `artifacts/` сервісу: `<id>-<VERSION>.tar.gz` і `.sha256` (спершу в тимчасовий каталог, далі перевірка контрольної суми, `.sha256` лишається останнім). Репозиторій береться не із запиту, а з `GITHUB_REPO` у `configs/service.env` сервісу (файл змінює лише root); лише `https://github.com/<repo>/releases/download/v<VERSION>/…`, публічні репозиторії, до 300 МБ, файли отримують власника `artifacts/`. Код завершення `0` — завантажено, `1` — ні (`@result` — таблиця вище).
 
 ## 5. Встановлення бота
 
@@ -287,7 +291,7 @@ sudo bash template/tests/deploy.test.sh
 
 ### Сповіщення про нову збірку
 
-Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Подія не завантажує й не розгортає артефакт: покладіть його в `artifacts/` сервісу (`fetch-release.sh`), і бот запропонує розгорнути (📦).
+Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Якщо в `configs/service.env` сервісу є `GITHUB_REPO=owner/repo` цього репозиторію, а реліз новіший за активну версію й артефакта ще немає в `artifacts/`, у повідомленні є кнопка **«⬇️ Завантажити реліз»**. Натискання — підтвердження (завантаження нічого не розгортає): бот пише запит `fetch <id> <VERSION>`, `ops-runner` (root) завантажує артефакт, і адміністратори отримують те саме повідомлення, що й про будь-який новий артефакт (зміни й кнопка «🚀 Розгорнути»); помилка показується з причиною (§4). Без `GITHUB_REPO` кнопки немає: покладіть артефакт у `artifacts/` сервісу самі (`fetch-release.sh`), і бот запропонує розгорнути (📦).
 
 Налаштування (необов'язкове; без секрету кінцева точка відповідає 404):
 
@@ -302,3 +306,8 @@ sudo bash template/tests/deploy.test.sh
 2. nginx пропускає `POST /github/webhook` (приклад — §5, крок 4).
 3. У репозиторії GitHub: Settings → Webhooks → Add webhook. Payload URL `https://<домен бота>/github/webhook`, Content type `application/json`, Secret — той самий, «Let me select individual events» → лише **Releases**.
 4. Перевірка: після додавання GitHub надсилає `ping` (бот відповідає 200); вкладка Recent Deliveries показує відповіді.
+5. Кнопка «Завантажити реліз»: у `service.env` сервісу має бути `GITHUB_REPO`. Для нового встановлення `deploy/service.env` уже має його; у вже встановленому ops-bot додайте рядок (файл належить root):
+   ```bash
+   echo 'GITHUB_REPO=AndriiZ/ops-bot' | sudo tee -a /opt/ops-bot/configs/service.env
+   ```
+   Запит `fetch` розуміє `ops-runner.sh` цього релізу. Він потрапляє в `/opt/ops-bot/bin/` разом з розгортанням релізу, тож перший реліз із цією можливістю розгорніть звичайним способом (§5, крок 6, чи кнопкою).
