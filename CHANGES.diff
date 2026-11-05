@@ -1,3052 +1,404 @@
-diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
-index 4006e02..45b015e 100644
---- a/.github/workflows/build.yml
-+++ b/.github/workflows/build.yml
-@@ -77,9 +77,22 @@ jobs:
-           setup=artifacts/ops-bot-setup.tar.gz
-           version=$(basename "$file" .tar.gz)
-           tag=v${version#ops-bot-}
--          # The notes are the English texts of CHANGES.json.
--          tar -xzOf "$file" CHANGES.json | jq -r '.changes[] | "- " + .en' > notes.md
--          [[ -s notes.md ]] || echo "No changes." > notes.md
-+          # The notes: the changes after the previous release, one in each line "- 🇺🇦 <uk> 🇬🇧 <en>" from CHANGES.json.
-+          # The bot announces the release from these notes: src/OpsBot/Services/ReleaseNotes.cs reads this format.
-+          # A second run for the same tag must not take this tag as the previous release.
-+          prev=$(gh release list --limit 5 --json tagName --jq "[.[].tagName | select(. != \"$tag\")][0] // empty")
-+          tar -xzOf "$file" CHANGES.json > changes.json
-+          {
-+            echo "Commit $GITHUB_SHA."
-+            echo
-+            if [[ -n $prev ]]; then
-+              echo "Changes since $prev:"
-+              jq -r --argjson prev "${prev##*.}" '.changes[] | select(.build > $prev) | "- 🇺🇦 " + .uk + " 🇬🇧 " + .en' changes.json
-+            else
-+              echo "Changes:"
-+              jq -r '.changes[:20][] | "- 🇺🇦 " + .uk + " 🇬🇧 " + .en' changes.json
-+            fi
-+          } > notes.md
-           # A second run for the same commit replaces the files of the release.
-           if gh release view "$tag" >/dev/null 2>&1; then
-             gh release upload "$tag" "$file" "$file.sha256" "$setup" --clobber
 diff --git a/README.md b/README.md
-index a1bb201..0ce374d 100644
+index 0ce374d..910cdcf 100644
 --- a/README.md
 +++ b/README.md
-@@ -158,6 +158,16 @@ Co-Authored-By: …
-            proxy_set_header X-Forwarded-Proto $scheme;
-        }
+@@ -211,6 +211,7 @@ Co-Authored-By: …
+ - **Меню** (кнопки під полем введення, за зразком tg-osbb): «📊 Стан сервісів», «🌐 Перевірити проксі», «❓ Довідка» і «⋯ Інші команди» (там «🌐» — мова). Кнопку бот надсилає після `/start`, а також один раз після оновлення меню (`CommandMenu.Version`; версію кожного адміністратора зберігає `data/state/menu-versions.json`). Після зміни мови кнопки надсилаються знову, бо їхні написи залежать від мови. Синя кнопка «Меню» Telegram показує `/status`, `/proxy`, `/help`.
+ - `/proxy` (кнопка «🌐 Перевірити проксі») — перевірка доступності бота ззовні через проксі (нижче).
+ - 🆕 Сповіщення про новий реліз на GitHub (§10).
++- 🟢/🔴 **Запуск і зупинка бота** (за зразком tg-osbb): при старті — версія і, якщо вона змінилась, попередня версія; при зупинці — версія й скільки бот працював. Файл `data/state/lifecycle` тримає позначку «running»; якщо вона лишилась від попереднього запуску, той запуск завершився без штатної зупинки (збій, `kill`, перезавантаження сервера), і повідомлення про старт каже про це з підказкою `journalctl -u ops-bot`. У циклі збоїв повідомлення про старт приходить не частіше ніж раз на 15 хвилин. Повідомлення про зупинку обмежене 5 секундами, тож не затримує зупинку сервісу. Вимикається `Bot:NotifyLifecycle: false`. Під час розгортання самого ops-bot адміністратор бачить 🔴 зупинку старої версії й 🟢 запуск нової з рядком «Попередня версія».
  
-+       # Сповіщення GitHub про новий реліз (§10). Без GitHub:WebhookSecret застосунок відповідає 404.
-+       location = /github/webhook {
-+           limit_except POST { deny all; }
-+           client_max_body_size 1m;
-+           proxy_pass http://127.0.0.1:8095;
-+           proxy_set_header Host $host;
-+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-+           proxy_set_header X-Forwarded-Proto $scheme;
-+       }
-+
-        location / {
-            return 404;
-        }
-@@ -198,11 +208,35 @@ Co-Authored-By: …
- - **Після** — результат усім адміністраторам: що сталося, причина помилки з деталями, ті самі зміни («Зміни» / «Не розгорнуто» / «Скасовано»), журнал сервісу після невдалого старту.
- - Моніторинг щохвилини: 🔴 після 3 невдалих перевірок поспіль, 🟢 після відновлення, 📦 новий артефакт зі списком змін і кнопкою розгортання.
- - Мова — українська чи англійська: спершу з налаштувань Telegram, далі кнопка «🌐».
-+- **Меню** (кнопки під полем введення, за зразком tg-osbb): «📊 Стан сервісів», «🌐 Перевірити проксі», «❓ Довідка» і «⋯ Інші команди» (там «🌐» — мова). Кнопку бот надсилає після `/start`, а також один раз після оновлення меню (`CommandMenu.Version`; версію кожного адміністратора зберігає `data/state/menu-versions.json`). Після зміни мови кнопки надсилаються знову, бо їхні написи залежать від мови. Синя кнопка «Меню» Telegram показує `/status`, `/proxy`, `/help`.
-+- `/proxy` (кнопка «🌐 Перевірити проксі») — перевірка доступності бота ззовні через проксі (нижче).
-+- 🆕 Сповіщення про новий реліз на GitHub (§10).
-+
-+### Перевірка доступності ззовні через проксі
-+
-+Telegram не повідомляє бота, що вебхук не працює (наприклад, nginx не запустився після перезавантаження хоста): бот сам звертається до Telegram і працює як завжди. Тому раз на 5 хвилин бот надсилає `POST` без секретного заголовка на свою публічну адресу (`Bot:WebhookUrl`) **через проксі на іншому сервері**. Відповідь `401` — увесь шлях працює (DNS, адреса, файрвол, nginx, застосунок). Після 2 невдалих перевірок поспіль адміністратори отримують 🚨, після відновлення — ✅. Без проксі перевірку вимкнено: запит з хоста на власну адресу не показує проблем ззовні.
-+
-+```json
-+"Reachability": {
-+  "Enabled": true,
-+  "Url": null,
-+  "Proxy": "socks5://10.147.17.1:1080",
-+  "ProxyUsername": null,
-+  "ProxyPassword": null,
-+  "Proxies": [ { "Url": "socks5://10.147.17.2:1080", "Username": null, "Password": null } ]
-+}
-+```
-+
-+- `Url` — адреса для перевірки; порожньо — `Bot:WebhookUrl`. `Proxy` — головний проксі (`socks5`, `socks4`, `http`, `https`), `Proxies` — резервні за порядком пріоритету.
-+- Перед кожною перевіркою бот перевіряє всі проксі (з'єднання й вхід SOCKS5). Збій проксі — не збій бота: перевірка йде через перший працюючий проксі; після 2 збоїв одного проксі за 3 години адміністратори отримують ⚠️; коли жоден проксі не працює, перевірку бота призупинено до відновлення проксі.
-+- `/proxy` показує результат для кожного проксі: з'єднання й вхід та запит до бота ззовні саме через цей проксі. Кнопка «🔄 Перевірити ще раз» повторює перевірку в тому самому повідомленні. Одночасно йде одна перевірка.
-+- Інтервал, час очікування й пороги — `Reachability:Interval`, `Timeout`, `FailuresBeforeAlert`, `RepeatAlertAfter`, `ProxyFailuresBeforeAlert`, `ProxyFailureWindow`.
-+- Бот працює без доступу до проксі, якщо `Reachability` не налаштовано: монітор просто вимкнено.
+ ### Перевірка доступності ззовні через проксі
  
- ## 8. Безпека
- 
- - Бот працює від `ops-bot` без root: читає `/opt`, пише лише `/opt/ops-bot/data`. Розгортання виконує `ops-runner` (root) за файлом запиту, який перевіряє суворо; список сервісів (`configs/services`) належить root.
--- Webhook перевіряє `X-Telegram-Bot-Api-Secret-Token`; назовні відкрито лише `POST /telegram/webhook`. Керують лише `Bot:AdminIds` у приватному чаті.
-+- Webhook перевіряє `X-Telegram-Bot-Api-Secret-Token`; назовні відкрито лише `POST /telegram/webhook` і `POST /github/webhook` (HMAC-SHA256 підпис `X-Hub-Signature-256`; без `GitHub:WebhookSecret` — 404). Керують лише `Bot:AdminIds` у приватному чаті.
- - Секрети сервісів лише в `configs/` з правами `640`; релізи без секретів, читаються всіма (бот читає `CHANGES.json`).
- 
- ## 9. Розробка
-@@ -223,7 +257,7 @@ sudo bash template/tests/deploy.test.sh
- 
- - `build` — `deploy/build.sh` (тести, `dotnet publish`, `VERSION`, `CHANGES.json`); артефакт зберігається як артефакт запуску на 30 днів.
- - `deploy-scripts` — `template/tests/deploy.test.sh` від root.
--- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz`, `.sha256` і `ops-bot-setup.tar.gz`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
-+- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz`, `.sha256` і `ops-bot-setup.tar.gz`. Опис релізу — зміни після попереднього релізу з `CHANGES.json`, по рядку на зміну: `- 🇺🇦 <uk> 🇬🇧 <en>` (заголовок `Changes since v1.0.0.6:`). Бот читає цей формат ([ReleaseNotes.cs](src/OpsBot/Services/ReleaseNotes.cs)), тому не міняйте його в одному місці. Ручний запуск релізу не створює.
- 
- **`ops-bot-setup.tar.gz`** — пакет для першого встановлення на хості: `deploy/` (без `build.sh` і `build.ps1`) і `template/` (без `tests/`). Назва без версії, тому посилання `https://github.com/AndriiZ/ops-bot/releases/latest/download/ops-bot-setup.tar.gz` завжди веде на найновіший реліз. Розпакувати його в `ops-bot-setup/` і виконати `deploy/setup.sh` (§5, крок 2); пакет містить і `fetch-release.sh`.
- 
-@@ -249,3 +283,21 @@ sudo bash template/tests/deploy.test.sh
- 3. **Приватний репозиторій:** скрипт не працюватиме без токена. Завантажити файли на машині власника (`gh release download v<VERSION> --repo owner/repo`) і скопіювати за п. 2.
- 
- Лише `.tar.gz` і `.sha256` з релізу потрібні боту. Збірка на машині власника (`build.sh`, `build.ps1`) лишається запасним шляхом, наприклад для `linux-arm64` чи перевірки до пушу.
-+
-+### Сповіщення про нову збірку
-+
-+Коли workflow публікує реліз, GitHub надсилає боту подію «Releases» (`POST /github/webhook`). Бот перевіряє підпис і кожному адміністратору його мовою пише 🆕 з назвою репозиторію, тегом, комітом і змінами після попереднього релізу. Один реліз сповіщається один раз (`data/state/announced-releases`). Подія не завантажує й не розгортає артефакт: покладіть його в `artifacts/` сервісу (`fetch-release.sh`), і бот запропонує розгорнути (📦).
-+
-+Налаштування (необов'язкове; без секрету кінцева точка відповідає 404):
-+
-+1. Секрет: `deploy/setup.sh` генерує `GitHub:WebhookSecret` у новій конфігурації. У вже встановленій конфігурації додайте секцію `GitHub` самі (секрет — не коротший за 32 символи):
-+   ```bash
-+   openssl rand -hex 32
-+   ```
-+   ```json
-+   "GitHub": { "WebhookSecret": "<секрет>", "Repository": "AndriiZ/ops-bot" }
-+   ```
-+   `Repository` (`owner/repo`) — події інших репозиторіїв ігноруються; порожньо — приймаються всі. Потім `sudo systemctl restart ops-bot`.
-+2. nginx пропускає `POST /github/webhook` (приклад — §5, крок 4).
-+3. У репозиторії GitHub: Settings → Webhooks → Add webhook. Payload URL `https://<домен бота>/github/webhook`, Content type `application/json`, Secret — той самий, «Let me select individual events» → лише **Releases**.
-+4. Перевірка: після додавання GitHub надсилає `ping` (бот відповідає 200); вкладка Recent Deliveries показує відповіді.
-diff --git a/deploy/appsettings.Production.example.json b/deploy/appsettings.Production.example.json
-index b886fb1..056768f 100644
---- a/deploy/appsettings.Production.example.json
-+++ b/deploy/appsettings.Production.example.json
-@@ -12,5 +12,17 @@
-     "TimeZone": "Europe/Kyiv",
-     "MonitorInterval": "00:01:00",
-     "HealthFailuresToAlert": 3
-+  },
-+  "Reachability": {
-+    "Enabled": true,
-+    "Url": null,
-+    "Proxy": null,
-+    "ProxyUsername": null,
-+    "ProxyPassword": null,
-+    "Proxies": []
-+  },
-+  "GitHub": {
-+    "WebhookSecret": "GITHUB-SECRET-BY-SETUP",
-+    "Repository": "AndriiZ/ops-bot"
-   }
- }
-diff --git a/deploy/setup.sh b/deploy/setup.sh
-index 9aeacdd..9ec8818 100644
---- a/deploy/setup.sh
-+++ b/deploy/setup.sh
-@@ -28,10 +28,14 @@ chmod 644 "$ROOT/configs/services"
- config=$ROOT/configs/appsettings.Production.json
- if [[ ! -f $config ]]; then
-     secret=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
--    sed "s/GENERATED-BY-SETUP/$secret/" "$here/appsettings.Production.example.json" > "$config"
-+    # The secret of the GitHub webhook: 64 hex characters, the same as "openssl rand -hex 32".
-+    github_secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-+    sed -e "s/GENERATED-BY-SETUP/$secret/" -e "s/GITHUB-SECRET-BY-SETUP/$github_secret/" \
-+        "$here/appsettings.Production.example.json" > "$config"
-     chown root:ops-bot "$config"
-     chmod 640 "$config"
-     echo "Створено $config: заповніть Token, WebhookUrl і AdminIds."
-+    echo "GitHub:WebhookSecret згенеровано; його вставляють у Secret вебхука репозиторію (README.md §10)."
- fi
- 
- install -m 644 -o root -g root "$here/systemd/ops-runner.path" "$here/systemd/ops-runner.service" /etc/systemd/system/
-diff --git a/src/OpsBot/Chat/BotHandler.cs b/src/OpsBot/Chat/BotHandler.cs
-index 90a3da1..525bc79 100644
---- a/src/OpsBot/Chat/BotHandler.cs
-+++ b/src/OpsBot/Chat/BotHandler.cs
-@@ -16,7 +16,9 @@ internal sealed class BotHandler(
-     ServiceInspector inspector,
-     ChangeReader changes,
-     DeployRequests requests,
--    AdminLanguages languages)
-+    AdminLanguages languages,
-+    MenuVersions menus,
-+    IProxyCheck proxies)
- {
-     private readonly TimeZoneInfo zone = FindZone(opsOptions.Value.TimeZone);
- 
-@@ -49,12 +51,86 @@ internal sealed class BotHandler(
-         }
- 
-         var t = Texts.For(languages.Get(user.Id, user.LanguageCode));
--        var card = command switch
-+        // A button of the command menu is a command, not a text: its text has no "/".
-+        var name = CommandMenu.TryGetCommand(text, out var menuCommand)
-+            ? menuCommand
-+            : command switch { "/start" => "start", "/status" => "status", "/proxy" => "proxy", _ => "help" };
-+        await RunCommandAsync(name, message.Chat.Id, user.Id, t, cancellationToken);
-+
-+        // The buttons changed after the administrator got them (or the administrator never got them): the bot sends them once.
-+        if (name is not ("start" or "lang") && menus.Get(user.Id) < CommandMenu.Version)
-+        {
-+            await SendMenuAsync(message.Chat.Id, user.Id, t, cancellationToken);
-+        }
-+    }
-+
-+    /// <summary>The command of the slash, of a menu button or of a button «Інші команди».</summary>
-+    private async Task RunCommandAsync(string name, long chatId, long userId, Texts t, CancellationToken cancellationToken)
-+    {
-+        switch (name)
-+        {
-+            case "start":
-+                await SendMenuAsync(chatId, userId, t, cancellationToken);
-+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
-+                break;
-+            case "status":
-+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
-+                break;
-+            case "proxy":
-+                await StartProxyCheckAsync(chatId, t, cancellationToken);
-+                break;
-+            case CommandMenu.MoreCommand:
-+                await SendAsync(chatId, new Card(t.MoreTitle, CommandMenu.MoreKeyboard(t)), cancellationToken);
-+                break;
-+            case "lang":
-+                t = Texts.For(t.Language == Language.Uk ? Language.En : Language.Uk);
-+                languages.Set(userId, t.Language);
-+                // The labels of the buttons change with the language.
-+                await SendMenuAsync(chatId, userId, t, cancellationToken);
-+                await SendAsync(chatId, await OverviewAsync(t, cancellationToken), cancellationToken);
-+                break;
-+            default:
-+                await SendAsync(chatId, new Card(t.Help), cancellationToken);
-+                break;
-+        }
-+    }
-+
-+    /// <summary>The command buttons under the input field.</summary>
-+    private async Task SendMenuAsync(long chatId, long userId, Texts t, CancellationToken cancellationToken)
-+    {
-+        await bot.SendMessage(chatId, t.MenuShown, ParseMode.Html, replyMarkup: CommandMenu.Keyboard(t), linkPreviewOptions: Notifier.NoPreview,
-+            cancellationToken: cancellationToken);
-+        menus.Set(userId, CommandMenu.Version);
-+    }
-+
-+    /// <summary>/proxy: the check can take up to a minute: it runs in the background and replaces this message with the result.</summary>
-+    private async Task StartProxyCheckAsync(long chatId, Texts t, CancellationToken cancellationToken)
-+    {
-+        var sent = await bot.SendMessage(chatId, t.ProxyChecking, ParseMode.Html, linkPreviewOptions: Notifier.NoPreview,
-+            cancellationToken: cancellationToken);
-+        if (!proxies.TryStart(chatId, sent.MessageId, t.Language))
-+        {
-+            await bot.EditMessageText(chatId, sent.MessageId, t.ProxyCheckRunning, ParseMode.Html, linkPreviewOptions: Notifier.NoPreview,
-+                cancellationToken: cancellationToken);
-+        }
-+    }
-+
-+    /// <summary>The button "px:run": the check again in the same message. Returns the text for the answer to the button.</summary>
-+    private async Task<string?> RestartProxyCheckAsync(Texts t, Message message, CancellationToken cancellationToken)
-+    {
-+        if (proxies.IsRunning)
-         {
--            "/start" or "/status" => await OverviewAsync(t, cancellationToken),
--            _ => new Card(t.Help),
--        };
--        await SendAsync(message.Chat.Id, card, cancellationToken);
-+            return t.ProxyCheckRunning;
-+        }
-+
-+        // The text "checking" goes first: the check can end quickly and replace it with the result.
-+        await EditAsync(message, new Card(t.ProxyChecking), cancellationToken);
-+        if (!proxies.TryStart(message.Chat.Id, message.MessageId, t.Language))
-+        {
-+            await EditAsync(message, new Card(t.ProxyCheckRunning, Cards.ProxyKeyboard(t)), cancellationToken);
-+        }
-+
-+        return null;
-     }
- 
-     private async Task OnCallbackAsync(CallbackQuery query, CancellationToken cancellationToken)
-@@ -76,6 +152,14 @@ internal sealed class BotHandler(
-                 t = Texts.For(t.Language == Language.Uk ? Language.En : Language.Uk);
-                 languages.Set(query.From.Id, t.Language);
-                 await EditAsync(message, await OverviewAsync(t, cancellationToken), cancellationToken);
-+                // The labels of the command buttons change with the language.
-+                await SendMenuAsync(message.Chat.Id, query.From.Id, t, cancellationToken);
-+                break;
-+            case ["px", "run"]:
-+                notice = await RestartProxyCheckAsync(t, message, cancellationToken);
-+                break;
-+            case ["cmd", var menuCommand] when CommandMenu.IsMoreCommand(menuCommand):
-+                await RunCommandAsync(menuCommand, message.Chat.Id, query.From.Id, t, cancellationToken);
-                 break;
-             case ["s", var id]:
-                 notice = await ShowServiceAsync(t, message, id, cancellationToken);
-diff --git a/src/OpsBot/Chat/Cards.cs b/src/OpsBot/Chat/Cards.cs
-index 4f0cb69..a3ff155 100644
---- a/src/OpsBot/Chat/Cards.cs
-+++ b/src/OpsBot/Chat/Cards.cs
-@@ -1,4 +1,5 @@
- using System.Text;
-+using OpsBot.Networking;
- using OpsBot.Services;
- using Telegram.Bot.Types.ReplyMarkups;
- 
-@@ -9,7 +10,8 @@ internal sealed record Card(string Text, InlineKeyboardMarkup? Keyboard = null);
- 
- /// <summary>
- /// The messages of the bot. The callback data: "o" overview, "s:id" service, "d:id:v" and "D:id:v" deploy (ask, confirm),
--/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language. Telegram accepts up to 64 bytes.
-+/// "r:id:v" and "R:id:v" rollback, "j:id" journal, "lang" other language, "px:run" the proxy check again,
-+/// "cmd:name" a command of the button «Інші команди». Telegram accepts up to 64 bytes.
- /// </summary>
- internal static class Cards
- {
-@@ -146,6 +148,62 @@ internal static class Cards
-             ? t.NoJournal
-             : $"<pre>{Html.Escape(Html.Tail(journal.Trim(), 3500))}</pre>"));
- 
-+    /// <summary>The button of the proxy check: "px:run" starts the check again in the same message.</summary>
-+    public static InlineKeyboardMarkup ProxyKeyboard(Texts t) => new(Button(t.RunAgain, "px:run"));
-+
-+    /// <summary>The result of the check of the proxies. The first proxy is the main proxy, the others are reserve proxies.</summary>
-+    public static Card ProxyReport(Texts t, IReadOnlyList<ProxyCheckResult> results)
-+    {
-+        if (results.Count == 0)
-+        {
-+            return new Card(t.NoProxies, ProxyKeyboard(t));
-+        }
-+
-+        var text = new StringBuilder(t.ProxyTitle).Append('\n');
-+        for (var i = 0; i < results.Count; i++)
-+        {
-+            var result = results[i];
-+            var connected = result.Steps.FirstOrDefault(s => s.Step == ProxyCheckStep.Connect)?.Failure is null;
-+            var icon = result.Works ? "✅" : connected ? "⚠️" : "❌";
-+            text.Append($"\n{icon} <b>{i + 1}.</b> <code>{Html.Escape(result.Address)}</code> ({t.ProxyRole(i == 0)})\n");
-+            foreach (var step in result.Steps)
-+            {
-+                text.Append(step.Failure is { } failure
-+                    ? $"    ❌ {t.ProxyStep(step.Step)}: {Html.Escape(failure.For(t))}\n"
-+                    : $"    ✅ {t.ProxyStep(step.Step)}\n");
-+            }
-+
-+            if (!connected)
-+            {
-+                text.Append("    ⏭ ").Append(t.ProxySkipped).Append('\n');
-+            }
-+        }
-+
-+        var working = results.Select((r, i) => (r, i)).FirstOrDefault(x => x.r.Works);
-+        text.Append('\n').Append(working.r is null
-+            ? "❌ " + t.ProxyNoneWorks
-+            : working.i == 0
-+                ? t.ProxyMainWorks
-+                : t.ProxyReserveWorks(Html.Escape(working.r.Address)));
-+        return new Card(text.ToString(), ProxyKeyboard(t));
-+    }
-+
-+    /// <summary>A new release on GitHub (from the webhook): the changes after the previous release.</summary>
-+    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes)
-+    {
-+        var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n').Append(t.ReleaseHint);
-+        if (notes is not null && notes.Changes.Count > 0)
-+        {
-+            AppendChanges(text, t, t.ChangesSince(notes.Since), notes.Changes);
-+            if (notes.Omitted > 0)
-+            {
-+                text.Append('\n').Append(t.More(notes.Omitted));
-+            }
-+        }
-+
-+        return new Card(text.ToString());
-+    }
-+
-     /// <summary>"Heading (N):" and the newest changes. Null: the release has no CHANGES.json.</summary>
-     internal static void AppendChanges(StringBuilder text, Texts t, string heading, IReadOnlyList<Change>? changes)
-     {
-diff --git a/src/OpsBot/Chat/CommandMenu.cs b/src/OpsBot/Chat/CommandMenu.cs
+diff --git a/src/OpsBot/Chat/LifecycleNotifier.cs b/src/OpsBot/Chat/LifecycleNotifier.cs
 new file mode 100644
-index 0000000..ad9786a
+index 0000000..02a9166
 --- /dev/null
-+++ b/src/OpsBot/Chat/CommandMenu.cs
-@@ -0,0 +1,64 @@
-+using Telegram.Bot.Types.ReplyMarkups;
-+
-+namespace OpsBot.Chat;
-+
-+/// <summary>
-+/// The command buttons under the input field. The bot shows them after /start: the main commands and «Інші команди».
-+/// A button sends its text; the handler finds the command by the text in the language of the administrator or in the other language.
-+/// The handler examines the rights again: a button text typed by a user gives no more rights than the command.
-+/// </summary>
-+internal static class CommandMenu
-+{
-+    /// <summary>The internal name of the button «Інші команди».</summary>
-+    public const string MoreCommand = "more";
-+
-+    /// <summary>Increase it at each change of the buttons. The bot then sends the new buttons to each administrator once.</summary>
-+    public const int Version = 1;
-+
-+    private static readonly MenuItem[] Main =
-+    [
-+        new("status", t => t.MenuStatus),
-+        new("proxy", t => t.MenuProxy),
-+        new("help", t => t.MenuHelp),
-+    ];
-+
-+    private static readonly MenuItem[] More =
-+    [
-+        new("lang", t => t.OtherLanguage),
-+    ];
-+
-+    private static readonly Dictionary<string, string> ByText = new[] { Texts.Uk, Texts.En }
-+        .SelectMany(t => Main.Select(i => (Label: i.Label(t), i.Command)).Append((Label: t.MoreButton, Command: MoreCommand)))
-+        .DistinctBy(x => x.Label)
-+        .ToDictionary(x => x.Label, x => x.Command, StringComparer.Ordinal);
-+
-+    /// <summary>Rows of two buttons: the main commands and «Інші команди».</summary>
-+    public static ReplyKeyboardMarkup Keyboard(Texts t)
-+    {
-+        var labels = Main.Select(i => i.Label(t)).Append(t.MoreButton).ToArray();
-+        return new ReplyKeyboardMarkup(labels.Chunk(2).Select(row => row.Select(l => new KeyboardButton(l)).ToArray()))
-+        {
-+            ResizeKeyboard = true,
-+            IsPersistent = true,
-+        };
-+    }
-+
-+    /// <summary>The other commands as buttons <c>cmd:&lt;command&gt;</c>.</summary>
-+    public static InlineKeyboardMarkup MoreKeyboard(Texts t) => new(
-+        More
-+            .Select(i => InlineKeyboardButton.WithCallbackData(i.Label(t), $"cmd:{i.Command}"))
-+            .Chunk(2)
-+            .Select(row => row.ToArray()));
-+
-+    /// <summary>The command of a menu button text (or <see cref="MoreCommand"/>).</summary>
-+    public static bool TryGetCommand(string? text, out string command)
-+    {
-+        command = "";
-+        return text is not null && ByText.TryGetValue(text.Trim(), out command!);
-+    }
-+
-+    /// <summary>The button <c>cmd:…</c> must be in the list «Інші команди».</summary>
-+    public static bool IsMoreCommand(string command) => More.Any(i => i.Command == command);
-+
-+    private sealed record MenuItem(string Command, Func<Texts, string> Label);
-+}
-diff --git a/src/OpsBot/Chat/GitHubWebhook.cs b/src/OpsBot/Chat/GitHubWebhook.cs
-new file mode 100644
-index 0000000..e6cc062
---- /dev/null
-+++ b/src/OpsBot/Chat/GitHubWebhook.cs
-@@ -0,0 +1,193 @@
-+using System.Security.Cryptography;
-+using System.Text;
-+using System.Text.Json;
-+using Microsoft.Extensions.Options;
-+using OpsBot.Services;
-+
-+namespace OpsBot.Chat;
-+
-+/// <summary>
-+/// POST /github/webhook: the repository webhook for the event «Releases».
-+/// The endpoint examines the HMAC-SHA256 signature (X-Hub-Signature-256) of the raw body.
-+/// For a published release v&lt;VERSION&gt;, it announces the build to the administrators.
-+/// It ignores other events and other releases with status 200, thus GitHub does not send them again.
-+/// </summary>
-+internal static partial class GitHubWebhookEndpoint
-+{
-+    private const string SignatureHeader = "X-Hub-Signature-256";
-+    private const string EventHeader = "X-GitHub-Event";
-+    private const int MaxBodyBytes = 1024 * 1024;
-+
-+    public static async Task<IResult> HandleAsync(
-+        HttpRequest request,
-+        IOptions<GitHubOptions> options,
-+        ReleaseAnnouncements announcements,
-+        ILoggerFactory loggers,
-+        CancellationToken cancellationToken)
-+    {
-+        var config = options.Value;
-+        if (config.WebhookSecret.Length == 0)
-+        {
-+            return Results.NotFound();
-+        }
-+
-+        if (request.ContentLength > MaxBodyBytes)
-+        {
-+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-+        }
-+
-+        var body = await ReadBodyAsync(request.Body, cancellationToken);
-+        if (body is null)
-+        {
-+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-+        }
-+
-+        if (!IsSignatureValid(request.Headers[SignatureHeader].ToString(), body, config.WebhookSecret))
-+        {
-+            return Results.Unauthorized();
-+        }
-+
-+        var logger = loggers.CreateLogger(typeof(GitHubWebhookEndpoint));
-+        if (request.Headers[EventHeader].ToString() != "release")
-+        {
-+            // "ping" comes when the webhook is added. Other events are not necessary.
-+            return Results.Ok();
-+        }
-+
-+        ReleaseEvent? release;
-+        try
-+        {
-+            release = ParseRelease(body);
-+        }
-+        catch (JsonException)
-+        {
-+            return Results.BadRequest();
-+        }
-+
-+        if (release is not { Action: "published", Draft: false } || !ReleaseNotes.IsReleaseTag(release.Tag))
-+        {
-+            return Results.Ok();
-+        }
-+
-+        if (config.Repository.Length > 0 && !string.Equals(release.Repository, config.Repository, StringComparison.OrdinalIgnoreCase))
-+        {
-+            LogOtherRepository(logger, release.Repository);
-+            return Results.Ok();
-+        }
-+
-+        if (await announcements.AnnounceAsync(release.Repository, release.Tag, release.Commit, ReleaseNotes.Parse(release.Body), cancellationToken))
-+        {
-+            LogAnnounced(logger, release.Repository, release.Tag);
-+        }
-+
-+        return Results.Ok();
-+    }
-+
-+    internal static bool IsSignatureValid(string header, byte[] body, string secret)
-+    {
-+        const string prefix = "sha256=";
-+        if (secret.Length == 0 || !header.StartsWith(prefix, StringComparison.Ordinal))
-+        {
-+            return false;
-+        }
-+
-+        byte[] received;
-+        try
-+        {
-+            received = Convert.FromHexString(header.AsSpan(prefix.Length));
-+        }
-+        catch (FormatException)
-+        {
-+            return false;
-+        }
-+
-+        var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body);
-+        return CryptographicOperations.FixedTimeEquals(expected, received);
-+    }
-+
-+    private static async Task<byte[]?> ReadBodyAsync(Stream body, CancellationToken cancellationToken)
-+    {
-+        using var buffer = new MemoryStream();
-+        var chunk = new byte[16 * 1024];
-+        int read;
-+        while ((read = await body.ReadAsync(chunk, cancellationToken)) > 0)
-+        {
-+            if (buffer.Length + read > MaxBodyBytes)
-+            {
-+                return null;
-+            }
-+
-+            buffer.Write(chunk, 0, read);
-+        }
-+
-+        return buffer.ToArray();
-+    }
-+
-+    private static ReleaseEvent? ParseRelease(byte[] body)
-+    {
-+        using var json = JsonDocument.Parse(body);
-+        var root = json.RootElement;
-+        if (!root.TryGetProperty("release", out var release) || release.ValueKind != JsonValueKind.Object)
-+        {
-+            return null;
-+        }
-+
-+        var commit = Text(release, "target_commitish");
-+        return new ReleaseEvent(
-+            Text(root, "action") ?? "",
-+            Text(release, "tag_name") ?? "",
-+            release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True,
-+            commit is { Length: >= 12 } && commit.All(char.IsAsciiHexDigit) ? commit[..12] : null,
-+            root.TryGetProperty("repository", out var repository) ? Text(repository, "full_name") ?? "" : "",
-+            Text(release, "body"));
-+    }
-+
-+    private static string? Text(JsonElement element, string property) =>
-+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-+
-+    private sealed record ReleaseEvent(string Action, string Tag, bool Draft, string? Commit, string Repository, string? Body);
-+
-+    [LoggerMessage(Level = LogLevel.Information, Message = "GitHub: a new release {Tag} of {Repository}, the announcement is sent")]
-+    private static partial void LogAnnounced(ILogger logger, string repository, string tag);
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "GitHub: the event of the repository {Repository} is skipped (GitHub:Repository is another)")]
-+    private static partial void LogOtherRepository(ILogger logger, string repository);
-+}
-+
-+/// <summary>Announces a new GitHub release to the administrators, each in the own language. One announcement for each release.</summary>
-+internal sealed class ReleaseAnnouncements(Notifier notifier, IOptions<OpsOptions> options)
-+{
-+    private readonly SemaphoreSlim gate = new(1, 1);
-+
-+    private string AnnouncedFile => Path.Combine(options.Value.StateDirectory, "announced-releases");
-+
-+    /// <param name="repository">owner/repo.</param>
-+    /// <param name="tag">The tag of the release: v&lt;VERSION&gt;.</param>
-+    /// <param name="commit">The first 12 characters of the commit. Null: unknown.</param>
-+    /// <param name="notes">The changes from the release description. Null: the description has no list.</param>
-+    /// <returns><c>false</c> if the bot already announced this release.</returns>
-+    public async Task<bool> AnnounceAsync(string repository, string tag, string? commit, ReleaseNotes? notes, CancellationToken cancellationToken)
-+    {
-+        await gate.WaitAsync(cancellationToken);
-+        try
-+        {
-+            var key = $"{repository} {tag}";
-+            var announced = File.Exists(AnnouncedFile) ? File.ReadAllLines(AnnouncedFile).ToList() : [];
-+            if (announced.Contains(key))
-+            {
-+                return false;
-+            }
-+
-+            announced.Add(key);
-+            Directory.CreateDirectory(options.Value.StateDirectory);
-+            // The last 200 lines are enough: GitHub sends the same event again only after a failure.
-+            File.WriteAllLines(AnnouncedFile, announced.TakeLast(200));
-+            await notifier.BroadcastAsync(t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes), cancellationToken);
-+            return true;
-+        }
-+        finally
-+        {
-+            gate.Release();
-+        }
-+    }
-+}
-diff --git a/src/OpsBot/Chat/MenuVersions.cs b/src/OpsBot/Chat/MenuVersions.cs
-new file mode 100644
-index 0000000..0c03479
---- /dev/null
-+++ b/src/OpsBot/Chat/MenuVersions.cs
-@@ -0,0 +1,68 @@
-+using System.Text.Json;
++++ b/src/OpsBot/Chat/LifecycleNotifier.cs
+@@ -0,0 +1,166 @@
++using System.Globalization;
 +using Microsoft.Extensions.Options;
 +
 +namespace OpsBot.Chat;
 +
 +/// <summary>
-+/// The version of the command buttons (<see cref="CommandMenu.Version"/>) that each administrator got. When the buttons change,
-+/// the bot sends the new buttons once. The file keeps the versions.
++/// Sends a message to the administrators when the bot starts and when it stops.
++/// A file in the state directory keeps a «running» mark. If the mark stays after the previous run, that run did not stop correctly
++/// (a crash, a kill by systemd, a power loss): the start message tells about it.
 +/// </summary>
-+internal sealed class MenuVersions(IOptions<OpsOptions> options)
-+{
-+    private readonly Lock gate = new();
-+    private Dictionary<long, int>? versions;
-+
-+    private string FilePath => Path.Combine(options.Value.StateDirectory, "menu-versions.json");
-+
-+    public int Get(long userId)
-+    {
-+        lock (gate)
-+        {
-+            return Load().GetValueOrDefault(userId);
-+        }
-+    }
-+
-+    public void Set(long userId, int version)
-+    {
-+        lock (gate)
-+        {
-+            var all = Load();
-+            all[userId] = version;
-+            Save(all);
-+        }
-+    }
-+
-+    private Dictionary<long, int> Load()
-+    {
-+        if (versions is not null)
-+        {
-+            return versions;
-+        }
-+
-+        try
-+        {
-+            versions = File.Exists(FilePath)
-+                ? JsonSerializer.Deserialize<Dictionary<long, int>>(File.ReadAllText(FilePath)) ?? []
-+                : [];
-+        }
-+        catch (Exception e) when (e is IOException or JsonException)
-+        {
-+            versions = [];
-+        }
-+
-+        return versions;
-+    }
-+
-+    private void Save(Dictionary<long, int> all)
-+    {
-+        try
-+        {
-+            Directory.CreateDirectory(options.Value.StateDirectory);
-+            File.WriteAllText(FilePath, JsonSerializer.Serialize(all));
-+        }
-+        catch (IOException)
-+        {
-+            // The version stays in the memory until a restart.
-+        }
-+    }
-+}
-diff --git a/src/OpsBot/Chat/ProxyCheckRunner.cs b/src/OpsBot/Chat/ProxyCheckRunner.cs
-new file mode 100644
-index 0000000..a47548b
---- /dev/null
-+++ b/src/OpsBot/Chat/ProxyCheckRunner.cs
-@@ -0,0 +1,89 @@
-+using OpsBot.Networking;
-+using Telegram.Bot;
-+using Telegram.Bot.Exceptions;
-+using Telegram.Bot.Types.Enums;
-+
-+namespace OpsBot.Chat;
-+
-+/// <summary>
-+/// The check of the proxies by an administrator (/proxy). The check can take up to a minute,
-+/// thus it runs in the background and does not stop the processing of other updates.
-+/// </summary>
-+internal interface IProxyCheck
-+{
-+    bool IsRunning { get; }
-+
-+    /// <summary>
-+    /// Starts the check. At the end, the bot replaces the text of the message <paramref name="messageId"/> with the result
-+    /// in the language <paramref name="language"/>. Returns false if a check runs now.
-+    /// </summary>
-+    bool TryStart(long chatId, int messageId, Language language);
-+}
-+
-+/// <summary>
-+/// Runs <see cref="ProxyChecker"/> in the background: one check at a time. At the end, it replaces the text of the message
-+/// with the result.
-+/// </summary>
-+internal sealed partial class ProxyCheckRunner(ITelegramBotClient bot, ProxyChecker checker, ILogger<ProxyCheckRunner> logger) : IProxyCheck
-+{
-+    /// <summary>The limit of all the check: each step has its own timeout, this is protection only.</summary>
-+    private static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(3);
-+
-+    private int running;
-+
-+    public bool IsRunning => Volatile.Read(ref running) == 1;
-+
-+    public bool TryStart(long chatId, int messageId, Language language)
-+    {
-+        if (Interlocked.CompareExchange(ref running, 1, 0) != 0)
-+        {
-+            return false;
-+        }
-+
-+        _ = Task.Run(async () =>
-+        {
-+            try
-+            {
-+                await RunAsync(chatId, messageId, language);
-+            }
-+            finally
-+            {
-+                Volatile.Write(ref running, 0);
-+            }
-+        });
-+        return true;
-+    }
-+
-+    /// <summary>One check and the result in the message (internal for the tests).</summary>
-+    internal async Task RunAsync(long chatId, int messageId, Language language)
-+    {
-+        using var cts = new CancellationTokenSource(MaxDuration);
-+        var t = Texts.For(language);
-+        Card card;
-+        try
-+        {
-+            card = Cards.ProxyReport(t, await checker.CheckAsync(cts.Token));
-+        }
-+        catch (Exception e) when (e is not OutOfMemoryException)
-+        {
-+            LogCheckFailed(e);
-+            card = new Card(t.ProxyCheckFailed(Html.Escape(Failure.FromException(e).For(t))), Cards.ProxyKeyboard(t));
-+        }
-+
-+        try
-+        {
-+            await bot.EditMessageText(chatId, messageId, card.Text, ParseMode.Html, replyMarkup: card.Keyboard,
-+                linkPreviewOptions: Notifier.NoPreview, cancellationToken: CancellationToken.None);
-+        }
-+        catch (ApiRequestException e)
-+        {
-+            LogSendFailed(chatId, e.Message);
-+        }
-+    }
-+
-+    [LoggerMessage(Level = LogLevel.Error, Message = "The check of the proxies failed")]
-+    private partial void LogCheckFailed(Exception exception);
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cannot show the result of the proxy check to the administrator {ChatId}: {Error}")]
-+    private partial void LogSendFailed(long chatId, string error);
-+}
-diff --git a/src/OpsBot/Chat/ReachabilityMonitor.cs b/src/OpsBot/Chat/ReachabilityMonitor.cs
-new file mode 100644
-index 0000000..0e57691
---- /dev/null
-+++ b/src/OpsBot/Chat/ReachabilityMonitor.cs
-@@ -0,0 +1,239 @@
-+using System.Net;
-+using System.Text;
-+using Microsoft.Extensions.Options;
-+using OpsBot.Networking;
-+
-+namespace OpsBot.Chat;
-+
-+/// <summary>
-+/// Examines from outside that Telegram can send the updates to the bot. Telegram cannot tell the bot that the webhook
-+/// does not work (for example, nginx did not start after a restart of the host): the bot itself sends the requests to Telegram
-+/// and works as usual. Thus the monitor sends a POST without the secret token to the public webhook address through a proxy
-+/// on another server. The application answers 401: all the path works. After <see cref="ReachabilityOptions.FailuresBeforeAlert"/>
-+/// failures one after another, the administrators get a message, and one more message when the bot is available again.
-+/// Before each check, <see cref="IProxyProbe"/> examines all the proxies in the order of priority. A failure of a proxy is not a failure
-+/// of the bot: the check goes through the first proxy that works. After <see cref="ReachabilityOptions.ProxyFailuresBeforeAlert"/>
-+/// failures of one proxy in <see cref="ReachabilityOptions.ProxyFailureWindow"/>, the administrators get a message.
-+/// If no proxy works, the monitor examines only the proxies until one of them works again.
-+/// </summary>
-+internal sealed partial class ReachabilityMonitor(
-+    IHttpClientFactory httpClients,
-+    IProxyProbe proxyProbe,
++internal sealed partial class LifecycleNotifier(
 +    Notifier notifier,
 +    TimeProvider time,
-+    IOptions<ReachabilityOptions> options,
-+    ILogger<ReachabilityMonitor> logger)
++    IOptions<BotOptions> botOptions,
++    IOptions<OpsOptions> opsOptions,
++    ILogger<LifecycleNotifier> logger) : IHostedLifecycleService
 +{
-+    public const string HttpClientName = "reachability";
++    private const string Running = "running";
++    private const string Stopped = "stopped";
 +
-+    private int failures;
-+    private DateTime? downSince;
-+    private DateTime? alertedAt;
-+    private readonly Dictionary<string, ProxyState> proxies = new(StringComparer.OrdinalIgnoreCase);
-+    private bool paused;
++    /// <summary>The stop message must not delay the stop of the service for a long time.</summary>
++    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(5);
 +
-+    public bool IsActive => options.Value.IsActive;
++    /// <summary>systemd restarts the bot after a crash in 5 s. In a crash loop, send the start message once in this period.</summary>
++    private static readonly TimeSpan CrashLoopQuietPeriod = TimeSpan.FromMinutes(15);
 +
-+    /// <summary>One check. The messages go directly to the administrators.</summary>
-+    public async Task CheckAsync(CancellationToken cancellationToken)
++    private DateTime startedAt;
++    private int stopping;
++
++    private string MarkFile => Path.Combine(opsOptions.Value.StateDirectory, "lifecycle");
++
++    private string NotifiedFile => Path.Combine(opsOptions.Value.StateDirectory, "lifecycle-notified-at");
++
++    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
++
++    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
++
++    public async Task StartedAsync(CancellationToken cancellationToken)
 +    {
-+        var config = options.Value;
-+        if (await SelectProxyAsync(config, cancellationToken) is not { } proxy)
++        if (!botOptions.Value.NotifyLifecycle)
 +        {
 +            return;
 +        }
 +
-+        var failure = await ProbeAsync(config, proxy, cancellationToken);
-+        var now = time.GetUtcNow().UtcDateTime;
-+        if (failure is null)
++        startedAt = time.GetUtcNow().UtcDateTime;
++        var previous = ReplaceMark($"{Running}|{AppVersion.Current}|{startedAt:O}");
++        var crashed = previous is [Running, _, _];
++        if (!AllowStartMessage(crashed))
 +        {
-+            if (alertedAt is not null && downSince is { } since)
++            LogCrashLoop();
++            return;
++        }
++
++        var version = Html.Escape(AppVersion.Current);
++        string? oldVersion = previous is [_, var v, _] && v != AppVersion.Current ? Html.Escape(v) : null;
++        var zone = BotHandler.FindZone(opsOptions.Value.TimeZone);
++        DateTimeOffset? crashedSince = null;
++        string? crashedVersion = null;
++        if (crashed && previous is [_, var crashVersion, var crashAt])
++        {
++            crashedVersion = Html.Escape(crashVersion);
++            if (DateTime.TryParse(crashAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var started))
 +            {
-+                LogRecovered(config.Url!);
-+                await notifier.BroadcastAsync(t => new Card(t.BotReachableAgain(t.Duration(now - since))), cancellationToken);
++                crashedSince = new DateTimeOffset(started.ToUniversalTime(), TimeSpan.Zero);
 +            }
-+
-+            failures = 0;
-+            downSince = null;
-+            alertedAt = null;
-+            return;
 +        }
 +
-+        failures++;
-+        downSince ??= now;
-+        LogFailed(config.Url!, failure.En, failures);
-+        if (failures < config.FailuresBeforeAlert || (alertedAt is { } alerted && now - alerted < config.RepeatAlertAfter))
-+        {
-+            return;
-+        }
-+
-+        alertedAt = now;
-+        var down = now - downSince.Value;
-+        await notifier.BroadcastAsync(
-+            t => new Card(t.BotUnreachable(t.Duration(down), Html.Escape(config.Url!), Html.Escape(failure.For(t)), Html.Escape(proxy.Address))),
++        await SendAsync(
++            t => new Card(
++                t.BotStarted(version)
++                + (oldVersion is null ? "" : t.PreviousVersion(oldVersion))
++                + (crashedVersion is null ? "" : t.PreviousRunCrashed(crashedVersion, crashedSince is { } since ? Texts.Date(since, zone) : null))),
 +            cancellationToken);
 +    }
 +
-+    /// <summary>
-+    /// Examines all the proxies and returns the first proxy that works (the main proxy if it works), or null: the bot check
-+    /// is not possible now. A message about a proxy comes after <see cref="ReachabilityOptions.ProxyFailuresBeforeAlert"/> failures
-+    /// in the window, and one more message when it works again.
-+    /// </summary>
-+    private async Task<ProxyEndpoint?> SelectProxyAsync(ReachabilityOptions config, CancellationToken cancellationToken)
++    public async Task StoppingAsync(CancellationToken cancellationToken)
 +    {
-+        var now = time.GetUtcNow().UtcDateTime;
-+        ProxyEndpoint? selected = null;
-+        var recovered = new List<ProxyEndpoint>();
-+        var down = new List<(ProxyEndpoint Proxy, Failure Failure, int Count)>();
-+        foreach (var proxy in config.AllProxies())
++        // The host can stop two times (for example, WebApplicationFactory and then Program.Main).
++        // A second stop must not write the mark again.
++        if (!botOptions.Value.NotifyLifecycle || Interlocked.Exchange(ref stopping, 1) == 1)
 +        {
-+            if (!proxies.TryGetValue(proxy.Address, out var state))
-+            {
-+                state = new ProxyState();
-+                proxies[proxy.Address] = state;
-+            }
-+
-+            var failure = await proxyProbe.CheckAsync(proxy, cancellationToken);
-+            if (failure is null)
-+            {
-+                if (state.Down)
-+                {
-+                    state.Down = false;
-+                    state.Failures.Clear();
-+                    LogProxyRecovered(proxy.Address);
-+                    recovered.Add(proxy);
-+                }
-+
-+                selected ??= proxy;
-+                continue;
-+            }
-+
-+            LogProxyFailed(proxy.Address, failure.En);
-+            if (state.Down)
-+            {
-+                continue;
-+            }
-+
-+            state.Failures.Add(now);
-+            state.Failures.RemoveAll(t => now - t > config.ProxyFailureWindow);
-+            if (state.Failures.Count >= config.ProxyFailuresBeforeAlert)
-+            {
-+                state.Down = true;
-+                down.Add((proxy, failure, state.Failures.Count));
-+            }
-+        }
-+
-+        var resumed = paused;
-+        foreach (var proxy in recovered)
-+        {
-+            await notifier.BroadcastAsync(t => new Card(t.ProxyReachableAgain(Html.Escape(proxy.Address), resumed)), cancellationToken);
-+        }
-+
-+        foreach (var (proxy, failure, count) in down)
-+        {
-+            var next = selected?.Address;
-+            await notifier.BroadcastAsync(
-+                t => new Card(t.ProxyUnreachable(
-+                    Html.Escape(proxy.Address), count, t.Duration(config.ProxyFailureWindow), Html.Escape(failure.For(t)), next is null ? null : Html.Escape(next))),
-+                cancellationToken);
-+        }
-+
-+        paused = selected is null;
-+        return selected;
-+    }
-+
-+    /// <summary>Null: the bot is available. Else the reason.</summary>
-+    private async Task<Failure?> ProbeAsync(ReachabilityOptions config, ProxyEndpoint proxy, CancellationToken cancellationToken)
-+    {
-+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-+        timeout.CancelAfter(config.Timeout);
-+        try
-+        {
-+            using var request = new HttpRequestMessage(HttpMethod.Post, config.Url)
-+            {
-+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
-+            };
-+
-+            // A new connection each time: an old connection must not hide a problem.
-+            request.Headers.ConnectionClose = true;
-+
-+            // Only the proxy that works now: a failure here is a failure of the bot, not of a proxy.
-+            request.Options.Set(ProxyFailoverHandler.OnlyProxy, proxy.Url!);
-+            using var http = httpClients.CreateClient(HttpClientName);
-+            using var response = await http.SendAsync(request, timeout.Token);
-+            return response.StatusCode == HttpStatusCode.Unauthorized || response.IsSuccessStatusCode
-+                ? null
-+                : Failure.Same($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
-+        }
-+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-+        {
-+            return NoAnswer(config.Timeout);
-+        }
-+        catch (HttpRequestException ex)
-+        {
-+            return Failure.FromException(ex);
-+        }
-+    }
-+
-+    internal static Failure NoAnswer(TimeSpan timeout) =>
-+        new($"немає відповіді за {timeout.TotalSeconds:0} с", $"no answer in {timeout.TotalSeconds:0} s");
-+
-+    private sealed class ProxyState
-+    {
-+        public List<DateTime> Failures { get; } = [];
-+        public bool Down { get; set; }
-+    }
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "The bot is not available from outside ({Url}): {Reason}. Failed checks one after another: {Failures}")]
-+    private partial void LogFailed(string url, string reason, int failures);
-+
-+    [LoggerMessage(Level = LogLevel.Information, Message = "The bot is available from outside again ({Url})")]
-+    private partial void LogRecovered(string url);
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "The proxy {Proxy} does not work: {Reason}")]
-+    private partial void LogProxyFailed(string proxy, string reason);
-+
-+    [LoggerMessage(Level = LogLevel.Information, Message = "The proxy {Proxy} works again")]
-+    private partial void LogProxyRecovered(string proxy);
-+}
-+
-+/// <summary>Runs <see cref="ReachabilityMonitor"/> at each <see cref="ReachabilityOptions.Interval"/>.</summary>
-+internal sealed partial class ReachabilityWorker(
-+    ReachabilityMonitor monitor,
-+    TimeProvider time,
-+    IOptions<ReachabilityOptions> options,
-+    ILogger<ReachabilityWorker> logger) : BackgroundService
-+{
-+    /// <summary>After a restart of the host, nginx can start later than the bot.</summary>
-+    private static readonly TimeSpan StartDelay = TimeSpan.FromMinutes(1);
-+
-+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-+    {
-+        if (!monitor.IsActive)
-+        {
-+            LogInactive();
 +            return;
 +        }
 +
-+        await Task.Delay(StartDelay, time, stoppingToken);
-+        using var timer = new PeriodicTimer(options.Value.Interval, time);
-+        do
-+        {
-+            try
-+            {
-+                await monitor.CheckAsync(stoppingToken);
-+            }
-+            catch (Exception e) when (e is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-+            {
-+                LogCheckFailed(e);
-+            }
-+        }
-+        while (await timer.WaitForNextTickAsync(stoppingToken));
-+    }
-+
-+    [LoggerMessage(Level = LogLevel.Information, Message = "The check from outside is off: there is no Reachability:Proxy or address")]
-+    private partial void LogInactive();
-+
-+    [LoggerMessage(Level = LogLevel.Error, Message = "The check from outside failed")]
-+    private partial void LogCheckFailed(Exception exception);
-+}
-diff --git a/src/OpsBot/Chat/Texts.cs b/src/OpsBot/Chat/Texts.cs
-index d13ce71..5324d67 100644
---- a/src/OpsBot/Chat/Texts.cs
-+++ b/src/OpsBot/Chat/Texts.cs
-@@ -1,4 +1,5 @@
- using System.Globalization;
-+using OpsBot.Networking;
- using OpsBot.Services;
- 
- namespace OpsBot.Chat;
-@@ -50,8 +51,126 @@ internal sealed class Texts
-     public string NoAccessShort => T("⛔ Немає доступу", "⛔ No access");
- 
-     public string Help => T(
--        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/help — довідка",
--        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/help — help");
-+        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
-+        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
-+
-+    // The command menu.
-+    public string CommandProxy => T("Перевірити проксі", "Check the proxies");
-+    public string MenuStatus => T("📊 Стан сервісів", "📊 Services");
-+    public string MenuProxy => T("🌐 Перевірити проксі", "🌐 Check the proxies");
-+    public string MenuHelp => T("❓ Довідка", "❓ Help");
-+    public string MoreButton => T("⋯ Інші команди", "⋯ More");
-+    public string MoreTitle => T("⋯ <b>Інші команди</b>", "⋯ <b>More</b>");
-+    public string MenuShown => T(
-+        "⌨️ Основні команди — на кнопках під полем введення. Решта — за кнопкою «Інші команди».",
-+        "⌨️ The main commands are on the buttons under the input field. The rest are behind the button “More”.");
-+
-+    // The check of the bot from outside through the proxies (/proxy).
-+    public string RunAgain => T("🔄 Перевірити ще раз", "🔄 Check again");
-+    public string ProxyChecking => T("⏳ Перевіряю проксі… Результат з'явиться в цьому повідомленні (до хвилини).", "⏳ Checking the proxies… The result appears in this message (up to a minute).");
-+    public string ProxyCheckRunning => T("Перевірка вже йде. Дочекайтеся результату.", "A check is already running. Wait for the result.");
-+    public string ProxyCheckFailed(string reason) => T($"⚠️ Перевірка проксі завершилась з помилкою: {reason}", $"⚠️ The check of the proxies ended with an error: {reason}");
-+    public string NoProxies => T(
-+        "🌐 <b>Проксі не налаштовано</b> (<code>Reachability:Proxy</code>, <code>Reachability:Proxies</code>).\nПеревірка доступності бота ззовні вимкнена.",
-+        "🌐 <b>No proxy is set</b> (<code>Reachability:Proxy</code>, <code>Reachability:Proxies</code>).\nThe check of the bot from outside is off.");
-+    public string ProxyTitle => T("🌐 <b>Перевірка проксі</b>", "🌐 <b>Check of the proxies</b>");
-+    public string ProxyRole(bool main) => main ? T("головний", "main") : T("резервний", "reserve");
-+    public string ProxyStep(ProxyCheckStep step) => step == ProxyCheckStep.Connect
-+        ? T("з'єднання й вхід", "connection and login")
-+        : T("бот ззовні (вебхук)", "the bot from outside (webhook)");
-+    public string ProxySkipped => T("Інші перевірки пропущено.", "The other checks are skipped.");
-+    public string ProxyNoneWorks => T(
-+        "Жоден проксі не працює повністю: перевірка доступності бота ззовні може не працювати.",
-+        "No proxy works fully: the check of the bot from outside may not work.");
-+    public string ProxyMainWorks => T(
-+        "Перевірка доступності бота йде через головний проксі.",
-+        "The check of the bot from outside goes through the main proxy.");
-+    public string ProxyReserveWorks(string address) => T(
-+        $"Головний проксі не працює повністю: перевірка доступності бота йде через резервний ({address}).",
-+        $"The main proxy does not work fully: the check of the bot from outside goes through the reserve proxy ({address}).");
-+
-+    // The messages of the check from outside (ReachabilityMonitor).
-+    public string BotReachableAgain(string down) => T(
-+        $"✅ Бот знову доступний ззовні. Був недоступний приблизно {down}.",
-+        $"✅ The bot is available from outside again. It was unavailable for about {down}.");
-+    public string BotUnreachable(string down, string url, string reason, string proxy) => T(
-+        $"🚨 <b>Бот недоступний ззовні</b> ({down}): Telegram не може доставити йому повідомлення.\nАдреса: {url}\nПричина: {reason} (перевірка через проксі {proxy})\n\n"
-+        + "Перевірте на сервері: <code>systemctl status nginx</code>, <code>ss -ltnp | grep 443</code>.",
-+        $"🚨 <b>The bot is not available from outside</b> ({down}): Telegram cannot deliver messages to it.\nAddress: {url}\nCause: {reason} (the check goes through the proxy {proxy})\n\n"
-+        + "Check on the server: <code>systemctl status nginx</code>, <code>ss -ltnp | grep 443</code>.");
-+    public string ProxyReachableAgain(string address, bool resumed) => T(
-+        $"✅ Проксі {address} знову доступний." + (resumed ? " Перевірку доступності бота ззовні відновлено." : ""),
-+        $"✅ The proxy {address} is available again." + (resumed ? " The check of the bot from outside works again." : ""));
-+    public string ProxyUnreachable(string address, int count, string window, string reason, string? next) => T(
-+        $"⚠️ <b>Проксі {address} недоступний</b> ({count} рази за {window}).\nПричина: {reason}\n\n"
-+        + (next is null
-+            ? "Жоден проксі не працює: перевірку доступності бота ззовні призупинено, доки якийсь проксі не запрацює. "
-+            : $"Перевірка доступності бота йде через проксі {next}. ")
-+        + "Перевірте на сервері з проксі: <code>systemctl status danted</code>, <code>zerotier-cli listnetworks</code>.",
-+        $"⚠️ <b>The proxy {address} is not available</b> ({count} times in {window}).\nCause: {reason}\n\n"
-+        + (next is null
-+            ? "No proxy works: the check of the bot from outside is paused until a proxy works. "
-+            : $"The check of the bot from outside goes through the proxy {next}. ")
-+        + "Check on the server of the proxy: <code>systemctl status danted</code>, <code>zerotier-cli listnetworks</code>.");
-+
-+    /// <summary>A duration: «2 доби 5 год», «7 год 20 хв», «45 хв» (English: «2 d 5 h», «7 h 20 min», «45 min»).</summary>
-+    /// <param name="duration">The duration.</param>
-+    /// <param name="withMinutes">False: show «17 год» instead of «17 год 10 хв». The minutes stay when the duration is less than one hour.</param>
-+    public string Duration(TimeSpan duration, bool withMinutes = true)
-+    {
-+        if (duration < TimeSpan.Zero)
-+        {
-+            duration = TimeSpan.Zero;
-+        }
-+
-+        var days = (int)duration.TotalDays;
-+        if (days > 0)
-+        {
-+            return duration.Hours > 0
-+                ? T($"{days} {DaysWord(days)} {duration.Hours} год", $"{days} d {duration.Hours} h")
-+                : T($"{days} {DaysWord(days)}", $"{days} d");
-+        }
-+
-+        var hours = (int)duration.TotalHours;
-+        if (hours > 0)
-+        {
-+            return withMinutes && duration.Minutes > 0
-+                ? T($"{hours} год {duration.Minutes} хв", $"{hours} h {duration.Minutes} min")
-+                : T($"{hours} год", $"{hours} h");
-+        }
-+
-+        var minutes = Math.Max(duration.Minutes, 0);
-+        return T($"{minutes} хв", $"{minutes} min");
-+    }
-+
-+    /// <summary>The plural forms: 1 доба, 2-4 доби, 5 and more діб (11-14 also діб).</summary>
-+    private static string DaysWord(int n)
-+    {
-+        if (n % 100 is >= 11 and <= 14)
-+        {
-+            return "діб";
-+        }
-+
-+        return (n % 10) switch
-+        {
-+            1 => "доба",
-+            2 or 3 or 4 => "доби",
-+            _ => "діб",
-+        };
-+    }
-+
-+    // The announcement of a new build from the GitHub webhook.
-+    public string ReleaseAnnounced(string repository, string tag, string? commit)
-+    {
-+        var at = commit is null ? "" : $" (<code>{commit}</code>)";
-+        return T($"🆕 Готова нова збірка <b>{repository}</b> {tag}{at}.", $"🆕 A new build is ready: <b>{repository}</b> {tag}{at}.");
-+    }
-+
-+    public string ReleaseHint => T(
-+        "Покладіть артефакт у artifacts/ сервісу: після цього бот запропонує розгорнути.",
-+        "Put the artifact in artifacts/ of the service: then the bot offers to deploy it.");
-+
-+    public string ChangesSince(string? since) => since is null ? T("Зміни", "Changes") : T($"Зміни після {since}", $"Changes since {since}");
- 
-     // The overview and the card.
-     public string Services => T("Сервіси", "Services");
-diff --git a/src/OpsBot/Chat/Webhook.cs b/src/OpsBot/Chat/Webhook.cs
-index 40c41d6..f0dd666 100644
---- a/src/OpsBot/Chat/Webhook.cs
-+++ b/src/OpsBot/Chat/Webhook.cs
-@@ -125,7 +125,7 @@ internal sealed partial class WebhookRegistrar(
-                 foreach (var (t, code) in new[] { (Texts.Uk, (string?)null), (Texts.En, "en") })
-                 {
-                     await bot.SetMyCommands(
--                        [new BotCommand("status", t.CommandStatus), new BotCommand("help", t.CommandHelp)],
-+                        [new BotCommand("status", t.CommandStatus), new BotCommand("proxy", t.CommandProxy), new BotCommand("help", t.CommandHelp)],
-                         new BotCommandScopeAllPrivateChats(), code, stoppingToken);
-                 }
- 
-diff --git a/src/OpsBot/Networking/Failure.cs b/src/OpsBot/Networking/Failure.cs
-new file mode 100644
-index 0000000..919d448
---- /dev/null
-+++ b/src/OpsBot/Networking/Failure.cs
-@@ -0,0 +1,20 @@
-+using OpsBot.Chat;
-+
-+namespace OpsBot.Networking;
-+
-+/// <summary>The reason of a failed check in both languages. A message of .NET is the same in both.</summary>
-+internal sealed record Failure(string Uk, string En)
-+{
-+    private const int MaxReasonLength = 300;
-+
-+    public static Failure Same(string text) => new(text, text);
-+
-+    /// <summary>The messages of the exception and its inner exceptions: «Couldn't connect … → Connection refused».</summary>
-+    public static Failure FromException(Exception ex)
-+    {
-+        var text = ProxyFailoverHandler.Reason(ex);
-+        return Same(text.Length > MaxReasonLength ? text[..MaxReasonLength] + "…" : text);
-+    }
-+
-+    public string For(Texts t) => t.Language == Language.En ? En : Uk;
-+}
-diff --git a/src/OpsBot/Networking/ProxyChecker.cs b/src/OpsBot/Networking/ProxyChecker.cs
-new file mode 100644
-index 0000000..664abec
---- /dev/null
-+++ b/src/OpsBot/Networking/ProxyChecker.cs
-@@ -0,0 +1,85 @@
-+using System.Net;
-+using System.Text;
-+using Microsoft.Extensions.Options;
-+using OpsBot.Chat;
-+
-+namespace OpsBot.Networking;
-+
-+/// <summary>The steps of the check of one proxy.</summary>
-+internal enum ProxyCheckStep
-+{
-+    /// <summary>The connection to the proxy and the login.</summary>
-+    Connect,
-+
-+    /// <summary>A request to the public address of the bot through this proxy (the check from outside).</summary>
-+    Bot,
-+}
-+
-+/// <summary>The result of one step. Null <paramref name="Failure"/>: the step is successful.</summary>
-+internal sealed record ProxyStepResult(ProxyCheckStep Step, Failure? Failure);
-+
-+/// <summary>The result of one proxy. <paramref name="Address"/> is «host:port» without the login.</summary>
-+internal sealed record ProxyCheckResult(string Address, IReadOnlyList<ProxyStepResult> Steps)
-+{
-+    public bool Works => Steps.All(s => s.Failure is null);
-+}
-+
-+/// <summary>
-+/// The check of the proxies by an administrator (/proxy). For each proxy of <see cref="ReachabilityOptions"/> in the order of priority:
-+/// the connection and the login (<see cref="IProxyProbe"/>), then a request to the public address of the bot through this proxy only.
-+/// The proxies go in parallel.
-+/// </summary>
-+internal sealed class ProxyChecker(IProxyProbe probe, IHttpClientFactory httpClients, IOptions<ReachabilityOptions> options)
-+{
-+    public async Task<IReadOnlyList<ProxyCheckResult>> CheckAsync(CancellationToken cancellationToken)
-+    {
-+        var proxies = options.Value.IsActive ? options.Value.AllProxies() : [];
-+        return await Task.WhenAll(proxies.Select(proxy => CheckAsync(proxy, cancellationToken)));
-+    }
-+
-+    private async Task<ProxyCheckResult> CheckAsync(ProxyEndpoint proxy, CancellationToken cancellationToken)
-+    {
-+        var steps = new List<ProxyStepResult> { new(ProxyCheckStep.Connect, await probe.CheckAsync(proxy, cancellationToken)) };
-+        if (steps[0].Failure is null)
-+        {
-+            using var request = new HttpRequestMessage(HttpMethod.Post, options.Value.Url)
-+            {
-+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
-+            };
-+            steps.Add(new(ProxyCheckStep.Bot, await SendAsync(request, proxy, cancellationToken)));
-+        }
-+
-+        return new ProxyCheckResult(proxy.Address, steps);
-+    }
-+
-+    /// <summary>Null: the answer is correct. Else the reason.</summary>
-+    private async Task<Failure?> SendAsync(HttpRequestMessage request, ProxyEndpoint proxy, CancellationToken cancellationToken)
-+    {
-+        var timeout = options.Value.Timeout;
-+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-+        cts.CancelAfter(timeout);
-+        try
-+        {
-+            // A new connection: an old connection must not hide a problem.
-+            request.Headers.ConnectionClose = true;
-+            request.Options.Set(ProxyFailoverHandler.OnlyProxy, proxy.Url!);
-+            using var http = httpClients.CreateClient(ReachabilityMonitor.HttpClientName);
-+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-+            return IsBotAnswer(response);
-+        }
-+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-+        {
-+            return ReachabilityMonitor.NoAnswer(timeout);
-+        }
-+        catch (HttpRequestException ex)
-+        {
-+            return Failure.FromException(ex);
-+        }
-+    }
-+
-+    /// <summary>The bot answers 401 to a request without the secret token: all the path works.</summary>
-+    internal static Failure? IsBotAnswer(HttpResponseMessage response) =>
-+        response.StatusCode == HttpStatusCode.Unauthorized || response.IsSuccessStatusCode
-+            ? null
-+            : Failure.Same($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
-+}
-diff --git a/src/OpsBot/Networking/ProxyEndpoint.cs b/src/OpsBot/Networking/ProxyEndpoint.cs
-new file mode 100644
-index 0000000..2a252fe
---- /dev/null
-+++ b/src/OpsBot/Networking/ProxyEndpoint.cs
-@@ -0,0 +1,35 @@
-+namespace OpsBot.Networking;
-+
-+/// <summary>One proxy: <c>socks5://host:port</c> (or socks4, http, https) with an optional user name and password.</summary>
-+public sealed class ProxyEndpoint
-+{
-+    public string? Url { get; set; }
-+    public string? Username { get; set; }
-+    public string? Password { get; set; }
-+
-+    /// <summary>«host:port» without the user name and the password: for the messages and the logs.</summary>
-+    public string Address => Uri.TryCreate(Url, UriKind.Absolute, out var uri) ? $"{uri.Host}:{uri.Port}" : "?";
-+
-+    /// <summary>
-+    /// The proxies in the order of priority: the single proxy setting (<c>Proxy</c>, <c>ProxyUsername</c>, <c>ProxyPassword</c>)
-+    /// first, then the list <c>Proxies</c>. The method skips the items without an address and the repeated addresses.
-+    /// </summary>
-+    public static IReadOnlyList<ProxyEndpoint> Merge(string? proxy, string? username, string? password, IEnumerable<ProxyEndpoint>? proxies)
-+    {
-+        var all = new List<ProxyEndpoint>();
-+        if (!string.IsNullOrWhiteSpace(proxy))
-+        {
-+            all.Add(new ProxyEndpoint { Url = proxy.Trim(), Username = username, Password = password });
-+        }
-+
-+        foreach (var p in proxies ?? [])
-+        {
-+            if (!string.IsNullOrWhiteSpace(p.Url) && !all.Any(a => string.Equals(a.Url, p.Url.Trim(), StringComparison.OrdinalIgnoreCase)))
-+            {
-+                all.Add(new ProxyEndpoint { Url = p.Url.Trim(), Username = p.Username, Password = p.Password });
-+            }
-+        }
-+
-+        return all;
-+    }
-+}
-diff --git a/src/OpsBot/Networking/ProxyFailoverHandler.cs b/src/OpsBot/Networking/ProxyFailoverHandler.cs
-new file mode 100644
-index 0000000..edc3572
---- /dev/null
-+++ b/src/OpsBot/Networking/ProxyFailoverHandler.cs
-@@ -0,0 +1,161 @@
-+namespace OpsBot.Networking;
-+
-+/// <summary>
-+/// Sends a request through the proxies in the order of priority. If the main proxy does not work, it uses the next one, and so on.
-+/// After a failure, the proxy waits <see cref="RetryAfter"/>: during this period the other proxies go first.
-+/// Then the handler tries the main proxy again. If all the proxies fail, the last error comes with the reasons of all the proxies.
-+/// The request option <see cref="OnlyProxy"/> sends the request through one proxy only, without the change to the next one.
-+/// </summary>
-+public sealed class ProxyFailoverHandler : HttpMessageHandler
-+{
-+    /// <summary>The URL of the proxy that must send the request (for example, the check of the bot through the proxy that works now).</summary>
-+    public static readonly HttpRequestOptionsKey<string> OnlyProxy = new("opsbot.only_proxy");
-+
-+    public static readonly TimeSpan DefaultRetryAfter = TimeSpan.FromMinutes(10);
-+
-+    private readonly List<(ProxyEndpoint Proxy, HttpMessageInvoker Invoker)> proxies;
-+    private readonly DateTime?[] failedUntil;
-+    private readonly TimeProvider time;
-+    private readonly Action<ProxyEndpoint, string>? onFailure;
-+    private readonly Lock gate = new();
-+
-+    /// <param name="proxies">The proxies and their handlers, the main proxy first. The handler disposes the inner handlers.</param>
-+    /// <param name="time">The clock of the wait period.</param>
-+    /// <param name="retryAfter">The wait period of a failed proxy.</param>
-+    /// <param name="onFailure">Receives the proxy and the reason after each failure (for the log).</param>
-+    public ProxyFailoverHandler(
-+        IReadOnlyList<(ProxyEndpoint Proxy, HttpMessageHandler Handler)> proxies,
-+        TimeProvider? time = null,
-+        TimeSpan? retryAfter = null,
-+        Action<ProxyEndpoint, string>? onFailure = null)
-+    {
-+        ArgumentNullException.ThrowIfNull(proxies);
-+        if (proxies.Count == 0)
-+        {
-+            throw new ArgumentException("At least one proxy is necessary.", nameof(proxies));
-+        }
-+
-+        this.proxies = proxies.Select(p => (p.Proxy, new HttpMessageInvoker(p.Handler, disposeHandler: true))).ToList();
-+        failedUntil = new DateTime?[proxies.Count];
-+        this.time = time ?? TimeProvider.System;
-+        RetryAfter = retryAfter ?? DefaultRetryAfter;
-+        this.onFailure = onFailure;
-+    }
-+
-+    public TimeSpan RetryAfter { get; }
-+
-+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-+    {
-+        ArgumentNullException.ThrowIfNull(request);
-+
-+        // A request message goes only once: each attempt sends a copy with the same content.
-+        var content = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken);
-+        var reasons = new List<string>();
-+        Exception? last = null;
-+        foreach (var index in Order(request))
-+        {
-+            var (proxy, invoker) = proxies[index];
-+            using var attempt = Copy(request, content);
-+            try
-+            {
-+                var response = await invoker.SendAsync(attempt, cancellationToken);
-+                SetFailed(index, null);
-+                return response;
-+            }
-+            catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-+            {
-+                var reason = Reason(ex);
-+                SetFailed(index, time.GetUtcNow().UtcDateTime + RetryAfter);
-+                onFailure?.Invoke(proxy, reason);
-+                reasons.Add($"{proxy.Address}: {reason}");
-+                last = ex;
-+            }
-+        }
-+
-+        if (reasons.Count == 1)
-+        {
-+            throw last is HttpRequestException ? last : new HttpRequestException(reasons[0], last);
-+        }
-+
-+        throw new HttpRequestException("No proxy worked. " + string.Join("; ", reasons), last);
-+    }
-+
-+    protected override void Dispose(bool disposing)
-+    {
-+        if (disposing)
-+        {
-+            foreach (var (_, invoker) in proxies)
-+            {
-+                invoker.Dispose();
-+            }
-+        }
-+
-+        base.Dispose(disposing);
-+    }
-+
-+    /// <summary>The proxies without a recent failure in the order of priority, then the proxies with a recent failure.</summary>
-+    private List<int> Order(HttpRequestMessage request)
-+    {
-+        if (request.Options.TryGetValue(OnlyProxy, out var only))
-+        {
-+            var index = proxies.FindIndex(p => string.Equals(p.Proxy.Url, only, StringComparison.OrdinalIgnoreCase));
-+            return index >= 0 ? [index] : throw new InvalidOperationException($"There is no proxy {only}.");
-+        }
-+
-+        var now = time.GetUtcNow().UtcDateTime;
-+        lock (gate)
-+        {
-+            var all = Enumerable.Range(0, proxies.Count).ToList();
-+            return [.. all.Where(i => failedUntil[i] is not { } until || until <= now), .. all.Where(i => failedUntil[i] is { } until && until > now)];
-+        }
-+    }
-+
-+    private void SetFailed(int index, DateTime? until)
-+    {
-+        lock (gate)
-+        {
-+            failedUntil[index] = until;
-+        }
-+    }
-+
-+    private static HttpRequestMessage Copy(HttpRequestMessage request, byte[]? content)
-+    {
-+        var copy = new HttpRequestMessage(request.Method, request.RequestUri) { Version = request.Version, VersionPolicy = request.VersionPolicy };
-+        foreach (var header in request.Headers)
-+        {
-+            copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
-+        }
-+
-+        if (content is not null)
-+        {
-+            copy.Content = new ByteArrayContent(content);
-+            foreach (var header in request.Content!.Headers)
-+            {
-+                copy.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-+            }
-+        }
-+
-+        foreach (var option in request.Options)
-+        {
-+            ((IDictionary<string, object?>)copy.Options)[option.Key] = option.Value;
-+        }
-+
-+        return copy;
-+    }
-+
-+    /// <summary>The messages of the exception and its inner exceptions: «Couldn't connect … → Connection refused».</summary>
-+    public static string Reason(Exception ex)
-+    {
-+        ArgumentNullException.ThrowIfNull(ex);
-+        var parts = new List<string>();
-+        for (var e = ex; e is not null; e = e.InnerException)
-+        {
-+            if (!parts.Contains(e.Message))
-+            {
-+                parts.Add(e.Message);
-+            }
-+        }
-+
-+        return string.Join(" → ", parts);
-+    }
-+}
-diff --git a/src/OpsBot/Networking/ProxyHttpHandler.cs b/src/OpsBot/Networking/ProxyHttpHandler.cs
-new file mode 100644
-index 0000000..5f0d421
---- /dev/null
-+++ b/src/OpsBot/Networking/ProxyHttpHandler.cs
-@@ -0,0 +1,60 @@
-+using System.Net;
-+using Microsoft.Extensions.Logging;
-+
-+namespace OpsBot.Networking;
-+
-+/// <summary>
-+/// Makes the HTTP handler for the requests through the proxies of <c>Reachability:Proxy</c> and <c>Reachability:Proxies</c>:
-+/// the requests go through the main proxy, and through the next one if it does not work (<see cref="ProxyFailoverHandler"/>).
-+/// </summary>
-+public static partial class ProxyHttpHandler
-+{
-+    /// <summary>A proxy that does not accept the connection in this period does not work: the next proxy goes.</summary>
-+    public static readonly TimeSpan ProxyConnectTimeout = TimeSpan.FromSeconds(30);
-+
-+    private static readonly string[] ProxySchemes = ["socks5", "socks4", "socks4a", "http", "https"];
-+
-+    [LoggerMessage(Level = LogLevel.Warning, Message = "The proxy {Proxy} did not work, the next proxy goes: {Reason}")]
-+    public static partial void LogProxyFailed(ILogger logger, string proxy, string reason);
-+
-+    /// <summary>Without proxies: a direct connection. Else the failover between the proxies in the order of priority.</summary>
-+    /// <param name="proxies">The proxies in the order of priority.</param>
-+    /// <param name="settingName">The name of the setting for the error message.</param>
-+    /// <param name="time">The clock of the wait period of a failed proxy.</param>
-+    /// <param name="onFailure">Receives the proxy and the reason after each failure.</param>
-+    public static HttpMessageHandler Create(
-+        IReadOnlyList<ProxyEndpoint> proxies, string settingName, TimeProvider? time = null, Action<ProxyEndpoint, string>? onFailure = null)
-+    {
-+        ArgumentNullException.ThrowIfNull(proxies);
-+        if (proxies.Count == 0)
-+        {
-+            return new SocketsHttpHandler();
-+        }
-+
-+        return new ProxyFailoverHandler(
-+            [.. proxies.Select(p => (p, (HttpMessageHandler)ForProxy(p, settingName)))],
-+            time,
-+            onFailure: onFailure);
-+    }
-+
-+    /// <summary>The handler for one proxy.</summary>
-+    /// <param name="proxy">The proxy.</param>
-+    /// <param name="settingName">The name of the setting for the error message.</param>
-+    public static SocketsHttpHandler ForProxy(ProxyEndpoint proxy, string settingName)
-+    {
-+        ArgumentNullException.ThrowIfNull(proxy);
-+        if (!Uri.TryCreate(proxy.Url, UriKind.Absolute, out var uri) || !ProxySchemes.Contains(uri.Scheme))
-+        {
-+            throw new InvalidOperationException(
-+                $"{settingName}: a proxy must be an address like socks5://host:port or http://host:port, not '{proxy.Url}'.");
-+        }
-+
-+        var webProxy = new WebProxy(uri);
-+        if (!string.IsNullOrEmpty(proxy.Username))
-+        {
-+            webProxy.Credentials = new NetworkCredential(proxy.Username, proxy.Password);
-+        }
-+
-+        return new SocketsHttpHandler { Proxy = webProxy, UseProxy = true, ConnectTimeout = ProxyConnectTimeout };
-+    }
-+}
-diff --git a/src/OpsBot/Networking/ProxyProbe.cs b/src/OpsBot/Networking/ProxyProbe.cs
-new file mode 100644
-index 0000000..1d9dc5b
---- /dev/null
-+++ b/src/OpsBot/Networking/ProxyProbe.cs
-@@ -0,0 +1,84 @@
-+using System.Net.Sockets;
-+using System.Text;
-+using Microsoft.Extensions.Options;
-+
-+namespace OpsBot.Networking;
-+
-+/// <summary>Examines that a proxy of <see cref="Chat.ReachabilityMonitor"/> works. Returns null if it works, else the reason.</summary>
-+internal interface IProxyProbe
-+{
-+    Task<Failure?> CheckAsync(ProxyEndpoint proxy, CancellationToken cancellationToken);
-+}
-+
-+/// <summary>
-+/// Connects to the proxy. For SOCKS5, it also does the greeting and the login (RFC 1928, RFC 1929),
-+/// but it does not ask the proxy to connect to a destination. Thus a failure here is a failure of the proxy, not of the bot.
-+/// </summary>
-+internal sealed class ProxyProbe(IOptions<ReachabilityOptions> options) : IProxyProbe
-+{
-+    private const byte Socks5 = 5;
-+    private const byte NoAuth = 0;
-+    private const byte UserPassword = 2;
-+    private const byte NoAcceptableMethod = 0xFF;
-+
-+    public async Task<Failure?> CheckAsync(ProxyEndpoint proxy, CancellationToken cancellationToken)
-+    {
-+        ArgumentNullException.ThrowIfNull(proxy);
-+        var config = options.Value;
-+        if (!Uri.TryCreate(proxy.Url, UriKind.Absolute, out var uri))
-+        {
-+            return new Failure("неправильна адреса проксі", "the proxy address is not correct");
-+        }
-+
 +        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-+        timeout.CancelAfter(config.Timeout);
-+        try
-+        {
-+            using var client = new TcpClient();
-+            await client.ConnectAsync(uri.Host, uri.Port, timeout.Token);
-+            if (uri.Scheme != "socks5")
-+            {
-+                return null;
-+            }
-+
-+            var stream = client.GetStream();
-+            var withLogin = !string.IsNullOrEmpty(proxy.Username);
-+            await stream.WriteAsync(new byte[] { Socks5, 1, withLogin ? UserPassword : NoAuth }, timeout.Token);
-+            var reply = new byte[2];
-+            await stream.ReadExactlyAsync(reply, timeout.Token);
-+            if (reply[0] != Socks5 || reply[1] == NoAcceptableMethod)
-+            {
-+                return new Failure("проксі не приймає цей спосіб входу", "the proxy does not accept this login method");
-+            }
-+
-+            if (reply[1] != UserPassword)
-+            {
-+                return null;
-+            }
-+
-+            var user = Encoding.UTF8.GetBytes(proxy.Username ?? "");
-+            var password = Encoding.UTF8.GetBytes(proxy.Password ?? "");
-+            if (user.Length > 255 || password.Length > 255)
-+            {
-+                return new Failure("задовгий логін або пароль проксі", "the proxy user name or password is too long");
-+            }
-+
-+            byte[] login = [1, (byte)user.Length, .. user, (byte)password.Length, .. password];
-+            await stream.WriteAsync(login, timeout.Token);
-+            await stream.ReadExactlyAsync(reply, timeout.Token);
-+            return reply[1] == 0 ? null : new Failure("проксі не прийняв логін або пароль", "the proxy did not accept the user name or password");
-+        }
-+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-+        {
-+            return new Failure(
-+                $"проксі не відповідає за {config.Timeout.TotalSeconds:0} с",
-+                $"the proxy does not answer in {config.Timeout.TotalSeconds:0} s");
-+        }
-+        catch (Exception ex) when (ex is SocketException or IOException)
-+        {
-+            return ex is EndOfStreamException
-+                ? new Failure("проксі закрив з'єднання", "the proxy closed the connection")
-+                : Failure.FromException(ex);
-+        }
++        timeout.CancelAfter(StopTimeout);
++        var now = time.GetUtcNow().UtcDateTime;
++        ReplaceMark($"{Stopped}|{AppVersion.Current}|{now:O}");
++        var version = Html.Escape(AppVersion.Current);
++        TimeSpan? uptime = startedAt == default ? null : now - startedAt;
++        await SendAsync(t => new Card(t.BotStopping(version, uptime is { } up ? t.Duration(up) : null)), timeout.Token);
 +    }
-+}
-diff --git a/src/OpsBot/Options.cs b/src/OpsBot/Options.cs
-index 0b39dc6..27c7a96 100644
---- a/src/OpsBot/Options.cs
-+++ b/src/OpsBot/Options.cs
-@@ -1,3 +1,5 @@
-+using OpsBot.Networking;
 +
- namespace OpsBot;
- 
- /// <summary>The settings of Telegram (section <c>Bot</c>).</summary>
-@@ -56,3 +58,66 @@ public sealed class OpsOptions
-     /// <summary>A request without a result after this time is lost (ops-runner stops a deploy after 30 minutes).</summary>
-     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(40);
- }
++    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 +
-+/// <summary>
-+/// The check of the bot from outside (section <c>Reachability</c>, <see cref="Chat.ReachabilityMonitor"/>). The request goes through a proxy
-+/// on another server, thus it examines all the path: DNS, the public address, the firewall, nginx and the application.
-+/// Without a proxy, the check is off: a request from the host to its own address does not show the problems outside.
-+/// </summary>
-+public sealed class ReachabilityOptions
-+{
-+    public const string Section = "Reachability";
-+
-+    public bool Enabled { get; set; } = true;
-+
-+    /// <summary>The public address to examine. Empty: <c>Bot:WebhookUrl</c>.</summary>
-+    public string? Url { get; set; }
-+
-+    /// <summary>The main proxy, for example <c>socks5://10.147.17.1:1080</c>.</summary>
-+    public string? Proxy { get; set; }
-+
-+    public string? ProxyUsername { get; set; }
-+
-+    public string? ProxyPassword { get; set; }
-+
-+    /// <summary>The reserve proxies, in the order of priority after <see cref="Proxy"/>. The check goes through the first proxy that works.</summary>
-+    public List<ProxyEndpoint> Proxies { get; set; } = [];
-+
-+    /// <summary>All the proxies in the order of priority: <see cref="Proxy"/> first, then <see cref="Proxies"/>.</summary>
-+    public IReadOnlyList<ProxyEndpoint> AllProxies() => ProxyEndpoint.Merge(Proxy, ProxyUsername, ProxyPassword, Proxies);
-+
-+    public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(5);
-+
-+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(20);
-+
-+    /// <summary>The number of failed checks one after another before the message. One failure can be a short network problem.</summary>
-+    public int FailuresBeforeAlert { get; set; } = 2;
-+
-+    /// <summary>While the bot stays unavailable, the message comes again after this period.</summary>
-+    public TimeSpan RepeatAlertAfter { get; set; } = TimeSpan.FromHours(3);
++    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 +
 +    /// <summary>
-+    /// After this number of failures of one proxy in <see cref="ProxyFailureWindow"/>, the administrators get a message.
-+    /// The check goes through the next proxy. If no proxy works, the bot check stops until a proxy works again.
++    /// After a crash, the start message comes not more frequently than <see cref="CrashLoopQuietPeriod"/>.
++    /// A start after a correct stop always gets the message.
 +    /// </summary>
-+    public int ProxyFailuresBeforeAlert { get; set; } = 2;
-+
-+    public TimeSpan ProxyFailureWindow { get; set; } = TimeSpan.FromHours(3);
-+
-+    public bool IsActive => Enabled && !string.IsNullOrWhiteSpace(Url) && AllProxies().Count > 0;
-+}
-+
-+/// <summary>
-+/// The GitHub webhook (section <c>GitHub</c>, <c>POST /github/webhook</c>): when GitHub Actions publishes a release, the bot tells
-+/// the administrators. The bot token stays on the host; GitHub keeps only the webhook secret.
-+/// </summary>
-+public sealed class GitHubOptions
-+{
-+    public const string Section = "GitHub";
-+
-+    /// <summary>The secret of the repository webhook (the HMAC-SHA256 signature). Empty: the endpoint is off.</summary>
-+    public string WebhookSecret { get; set; } = "";
-+
-+    /// <summary>owner/repo. If it has a value, the bot ignores the events of other repositories.</summary>
-+    public string Repository { get; set; } = "";
-+}
-diff --git a/src/OpsBot/Program.cs b/src/OpsBot/Program.cs
-index 5541243..0f3f4e7 100644
---- a/src/OpsBot/Program.cs
-+++ b/src/OpsBot/Program.cs
-@@ -12,6 +12,8 @@ public class Program
- 
-         var app = builder.Build();
-         app.MapPost("/telegram/webhook", WebhookEndpoint.HandleAsync);
-+        // The repository webhook of GitHub (the event "Releases"). Without GitHub:WebhookSecret it answers 404.
-+        app.MapPost("/github/webhook", GitHubWebhookEndpoint.HandleAsync);
-         // For the smoke test of deploy.sh (service.env: HEALTH_URL and VERSION_URL). Kestrel listens only on localhost.
-         app.MapGet("/health", (WebhookStatus webhook) => Results.Ok(new { status = "ok", version = AppVersion.Current, webhook = webhook.Text }));
-         await app.RunAsync();
-diff --git a/src/OpsBot/ServiceCollectionExtensions.cs b/src/OpsBot/ServiceCollectionExtensions.cs
-index 1f94efd..933e6ed 100644
---- a/src/OpsBot/ServiceCollectionExtensions.cs
-+++ b/src/OpsBot/ServiceCollectionExtensions.cs
-@@ -2,6 +2,7 @@ using System.Net;
- using System.Text.RegularExpressions;
- using Microsoft.Extensions.Options;
- using OpsBot.Chat;
-+using OpsBot.Networking;
- using OpsBot.Services;
- using Telegram.Bot;
- 
-@@ -18,11 +19,23 @@ public static partial class ServiceCollectionExtensions
-             .Validate(o => o.AdminIds.Length > 0, "Bot:AdminIds: at least one Telegram user ID.")
-             .ValidateOnStart();
-         services.AddOptions<OpsOptions>().Bind(configuration.GetSection(OpsOptions.Section));
-+        services.AddOptions<GitHubOptions>()
-+            .Bind(configuration.GetSection(GitHubOptions.Section))
-+            .Validate(o => o.WebhookSecret.Length is 0 or >= 32, "GitHub:WebhookSecret: at least 32 characters (openssl rand -hex 32) or empty to turn the webhook off.")
-+            .ValidateOnStart();
-+        // The check from outside goes to the public address of the bot through the proxies on another server.
-+        services.AddOptions<ReachabilityOptions>()
-+            .Bind(configuration.GetSection(ReachabilityOptions.Section))
-+            .PostConfigure<IOptions<BotOptions>>((o, bot) => o.Url = string.IsNullOrWhiteSpace(o.Url) ? bot.Value.WebhookUrl : o.Url);
- 
-         services.AddSingleton(TimeProvider.System);
-         services.AddSingleton<ITelegramBotClient>(provider => CreateBot(provider.GetRequiredService<IOptions<BotOptions>>().Value));
-         services.AddHttpClient(ServiceInspector.HttpClientName, (provider, http) =>
-             http.Timeout = provider.GetRequiredService<IOptions<OpsOptions>>().Value.HealthTimeout);
-+        services.AddHttpClient(ReachabilityMonitor.HttpClientName, http => http.Timeout = Timeout.InfiniteTimeSpan)
-+            .ConfigurePrimaryHttpMessageHandler(provider =>
-+                ProxyHttpHandler.Create(provider.GetRequiredService<IOptions<ReachabilityOptions>>().Value.AllProxies(), "Reachability:Proxies",
-+                    provider.GetRequiredService<TimeProvider>()));
- 
-         services.AddSingleton<ISystemCommands, SystemCommands>();
-         services.AddSingleton<ServiceCatalog>();
-@@ -30,7 +43,13 @@ public static partial class ServiceCollectionExtensions
-         services.AddSingleton<ChangeReader>();
-         services.AddSingleton<DeployRequests>();
-         services.AddSingleton<AdminLanguages>();
-+        services.AddSingleton<MenuVersions>();
-         services.AddSingleton<Notifier>();
-+        services.AddSingleton<IProxyProbe, ProxyProbe>();
-+        services.AddSingleton<ProxyChecker>();
-+        services.AddSingleton<IProxyCheck, ProxyCheckRunner>();
-+        services.AddSingleton<ReachabilityMonitor>();
-+        services.AddSingleton<ReleaseAnnouncements>();
-         services.AddSingleton<BotHandler>();
-         services.AddSingleton<UpdateQueue>();
-         services.AddSingleton<WebhookStatus>();
-@@ -39,6 +58,7 @@ public static partial class ServiceCollectionExtensions
-         services.AddHostedService<WebhookRegistrar>();
-         services.AddHostedService<ResultWatcher>();
-         services.AddHostedService<ServiceMonitor>();
-+        services.AddHostedService<ReachabilityWorker>();
-         return services;
-     }
- 
-diff --git a/src/OpsBot/Services/ReleaseNotes.cs b/src/OpsBot/Services/ReleaseNotes.cs
-new file mode 100644
-index 0000000..810f3c5
---- /dev/null
-+++ b/src/OpsBot/Services/ReleaseNotes.cs
-@@ -0,0 +1,100 @@
-+namespace OpsBot.Services;
-+
-+/// <summary>
-+/// The changes of a build from the GitHub release description. The workflow (.github/workflows/build.yml) writes them so:
-+/// a line «Changes since v1.0.0.6:» (or «Changes:» for the first release) and after it one change in each line «- …»:
-+/// «🇺🇦 &lt;Change-uk&gt; 🇬🇧 &lt;Change-en&gt;» from CHANGES.json. A line without the flags gives the same text in both languages.
-+/// </summary>
-+internal sealed record ReleaseNotes(string? Since, IReadOnlyList<Change> Changes, int Omitted)
-+{
-+    public const int MaxChanges = 30;
-+
-+    /// <summary>A line has the Ukrainian and the English text of the change.</summary>
-+    public const int MaxChangeLength = 800;
-+
-+    private const string Header = "Changes";
-+    private const string SincePrefix = "Changes since ";
-+    private const string UkFlag = "🇺🇦 ";
-+    private const string EnFlag = "🇬🇧 ";
-+
-+    /// <summary>The tag of a release: «v» and the version, for example v1.0.0.845.</summary>
-+    public static bool IsReleaseTag(string? tag) => tag is { Length: > 1 } && tag[0] == 'v' && ReleaseVersion.IsValid(tag[1..]);
-+
-+    /// <summary>Null: the description has no list of changes.</summary>
-+    public static ReleaseNotes? Parse(string? body)
++    private bool AllowStartMessage(bool crashed)
 +    {
-+        if (string.IsNullOrWhiteSpace(body))
++        try
 +        {
-+            return null;
-+        }
-+
-+        string? since = null;
-+        var inList = false;
-+        var changes = new List<Change>();
-+        var omitted = 0;
-+        foreach (var raw in body.Split('\n'))
-+        {
-+            var line = raw.TrimEnd('\r').Trim();
-+            if (!inList)
-+            {
-+                if (line.StartsWith(Header, StringComparison.Ordinal) && line.EndsWith(':'))
-+                {
-+                    inList = true;
-+                    if (line.StartsWith(SincePrefix, StringComparison.Ordinal) && IsReleaseTag(line[SincePrefix.Length..^1]))
-+                    {
-+                        since = line[SincePrefix.Length..^1];
-+                    }
-+                }
-+
-+                continue;
-+            }
-+
-+            if (!line.StartsWith("- ", StringComparison.Ordinal))
-+            {
-+                continue;
-+            }
-+
-+            var text = line[2..].Trim();
-+            if (text.Length == 0)
-+            {
-+                continue;
-+            }
-+
-+            if (changes.Count == MaxChanges)
-+            {
-+                omitted++;
-+                continue;
-+            }
-+
-+            changes.Add(ParseChange(text.Length > MaxChangeLength ? text[..(MaxChangeLength - 1)] + "…" : text));
-+        }
-+
-+        return inList ? new ReleaseNotes(since, changes, omitted) : null;
-+    }
-+
-+    /// <summary>«🇺🇦 uk 🇬🇧 en», «🇺🇦 uk», «🇬🇧 en» or a text for both languages.</summary>
-+    private static Change ParseChange(string text)
-+    {
-+        string uk;
-+        string en;
-+        var split = text.IndexOf(" " + EnFlag, StringComparison.Ordinal);
-+        if (text.StartsWith(UkFlag, StringComparison.Ordinal) && split > 0)
-+        {
-+            (uk, en) = (text[UkFlag.Length..split].Trim(), text[(split + 1 + EnFlag.Length)..].Trim());
-+        }
-+        else if (text.StartsWith(UkFlag, StringComparison.Ordinal))
-+        {
-+            uk = en = text[UkFlag.Length..].Trim();
-+        }
-+        else if (text.StartsWith(EnFlag, StringComparison.Ordinal))
-+        {
-+            uk = en = text[EnFlag.Length..].Trim();
-+        }
-+        else
-+        {
-+            uk = en = text;
-+        }
-+
-+        return new Change(0, "", "", uk, en);
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/BotTests.cs b/tests/OpsBot.Tests/BotTests.cs
-index ad59342..a1c20a1 100644
---- a/tests/OpsBot.Tests/BotTests.cs
-+++ b/tests/OpsBot.Tests/BotTests.cs
-@@ -1,12 +1,14 @@
- using System.Collections.Concurrent;
- using System.Net;
- using System.Net.Http.Json;
-+using System.Security.Cryptography;
- using System.Text;
- using System.Text.Json;
- using Microsoft.AspNetCore.Hosting;
- using Microsoft.AspNetCore.Mvc.Testing;
- using Microsoft.AspNetCore.TestHost;
- using Microsoft.Extensions.DependencyInjection;
-+using OpsBot.Chat;
- using OpsBot.Services;
- using Telegram.Bot;
- 
-@@ -18,9 +20,12 @@ public sealed class BotTests : IAsyncLifetime
-     private const long Admin = 1001;
-     private const long Stranger = 2002;
-     private const string Secret = "test-secret";
-+    private const string GitHubSecret = "github-secret-github-secret-github-secret";
-+    private const string GitHubRepository = "AndriiZ/ops-bot";
- 
-     private readonly HostLayout host = new();
-     private readonly FakeTelegram telegram = new();
-+    private readonly FakeProxyCheck proxyCheck = new();
-     private WebApplicationFactory<Program> factory = null!;
-     private HttpClient client = null!;
- 
-@@ -36,6 +41,8 @@ public sealed class BotTests : IAsyncLifetime
-             builder.UseSetting("Bot:WebhookSecret", Secret);
-             builder.UseSetting("Bot:AdminIds:0", Admin.ToString());
-             builder.UseSetting("Ops:MonitorInterval", "01:00:00");
-+            builder.UseSetting("GitHub:WebhookSecret", GitHubSecret);
-+            builder.UseSetting("GitHub:Repository", GitHubRepository);
-             foreach (var (key, value) in host.Settings)
-             {
-                 builder.UseSetting(key, value);
-@@ -45,6 +52,7 @@ public sealed class BotTests : IAsyncLifetime
-             {
-                 services.AddSingleton<ITelegramBotClient>(new TelegramBotClient("123456:TEST", new HttpClient(telegram)));
-                 services.AddSingleton<ISystemCommands>(new FakeSystem());
-+                services.AddSingleton<IProxyCheck>(proxyCheck);
-                 services.AddHttpClient(ServiceInspector.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new FakeHealth("1.0.0.11"));
-             });
-         });
-@@ -78,9 +86,149 @@ public sealed class BotTests : IAsyncLifetime
-         Assert.Contains($"<code>{Stranger}</code>", answer.Text);
- 
-         await SendAsync(Message(Stranger, "/status"));
-+        await SendAsync(Message(Stranger, "/proxy"));
-         await SendAsync(Callback(Stranger, "D:demo:1.0.0.12"));
-+        await SendAsync(Callback(Stranger, "px:run"));
-         await telegram.WaitAsync("answerCallbackQuery");
-         Assert.Empty(Directory.GetFiles(host.Requests));
-+        Assert.Empty(proxyCheck.Starts);
-+    }
-+
-+    [Fact]
-+    public async Task TheStart_SendsTheMenuAndTheOverview()
-+    {
-+        await SendAsync(Message(Admin, "/start"));
-+        var menu = await telegram.WaitAsync("sendMessage");
-+        Assert.Contains("Основні команди", menu.Text);
-+        Assert.Equal(["📊 Стан сервісів", "🌐 Перевірити проксі", "❓ Довідка", "⋯ Інші команди"], Buttons(menu, "keyboard"));
-+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
-+        Assert.Contains("1001", File.ReadAllText(Path.Combine(host.State, "menu-versions.json")));
-+    }
-+
-+    [Fact]
-+    public async Task AMenuButton_RunsTheCommand()
-+    {
-+        await SendAsync(Message(Admin, "📊 Стан сервісів"));
-+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
-+        await telegram.WaitAsync("sendMessage");
-+
-+        await SendAsync(Message(Admin, "⋯ Інші команди"));
-+        var more = await telegram.WaitAsync("sendMessage");
-+        Assert.Contains("Інші команди", more.Text);
-+        Assert.Equal(["🌐 English"], Buttons(more, "inline_keyboard"));
-+        Assert.Contains("\"callback_data\":\"cmd:lang\"", more.Body);
-+
-+        // The labels of the buttons change with the language.
-+        await SendAsync(Callback(Admin, "cmd:lang"));
-+        var menu = await telegram.WaitAsync("sendMessage");
-+        Assert.Equal(["📊 Services", "🌐 Check the proxies", "❓ Help", "⋯ More"], Buttons(menu, "keyboard"));
-+        Assert.Contains("<b>Services</b>", (await telegram.WaitAsync("sendMessage")).Text);
-+
-+        // The button of the other language works too.
-+        await SendAsync(Message(Admin, "❓ Довідка"));
-+        Assert.Contains("/proxy", (await telegram.WaitAsync("sendMessage")).Text);
-+    }
-+
-+    [Fact]
-+    public async Task TheMenu_IsSentOnlyOnce()
-+    {
-+        await SendAsync(Message(Admin, "/status"));
-+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
-+        Assert.Contains("Основні команди", (await telegram.WaitAsync("sendMessage")).Text);
-+
-+        await SendAsync(Message(Admin, "/status"));
-+        Assert.Contains("<b>Сервіси</b>", (await telegram.WaitAsync("sendMessage")).Text);
-+        await Task.Delay(300, Token);
-+        Assert.Equal(3, telegram.Count("sendMessage"));
-+    }
-+
-+    [Fact]
-+    public async Task TheProxyCheck_StartsFromTheCommandAndTheButton()
-+    {
-+        await SendAsync(Message(Admin, "/proxy"));
-+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("sendMessage")).Text);
-+        await telegram.WaitAsync("sendMessage");
-+        await UntilAsync(() => proxyCheck.Starts.Count == 1);
-+        Assert.Equal((Admin, 9, Language.Uk), Assert.Single(proxyCheck.Starts));
-+
-+        // The button "Check again" starts the check in the same message.
-+        await SendAsync(Callback(Admin, "px:run"));
-+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("editMessageText")).Text);
-+        await telegram.WaitAsync("answerCallbackQuery");
-+        Assert.Equal((Admin, 7, Language.Uk), proxyCheck.Starts.Last());
-+
-+        // Only one check at a time.
-+        proxyCheck.IsRunning = true;
-+        await SendAsync(Callback(Admin, "px:run"));
-+        Assert.Equal("Перевірка вже йде. Дочекайтеся результату.", (await telegram.WaitAsync("answerCallbackQuery")).Json.GetProperty("text").GetString());
-+        Assert.Equal(2, proxyCheck.Starts.Count);
-+
-+        // The command during a check.
-+        await SendAsync(Message(Admin, "/proxy"));
-+        Assert.Contains("Перевіряю проксі", (await telegram.WaitAsync("sendMessage")).Text);
-+        Assert.Contains("Перевірка вже йде", (await telegram.WaitAsync("editMessageText")).Text);
-+    }
-+
-+    [Fact]
-+    public async Task APublishedRelease_IsAnnouncedOnce()
-+    {
-+        using (var first = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
-+        {
-+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-+        }
-+
-+        var announcement = await telegram.WaitAsync("sendMessage");
-+        Assert.Contains("🆕 Готова нова збірка <b>AndriiZ/ops-bot</b> v1.0.0.13 (<code>0123456789ab</code>).", announcement.Text);
-+        Assert.Contains("<b>Зміни після v1.0.0.12</b> (2):\n• Перша зміна\n• Друга зміна", announcement.Text);
-+
-+        // GitHub can send the same event again.
-+        using (var again = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13")))
-+        {
-+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
-+        }
-+
-+        await Task.Delay(300, Token);
-+        Assert.Equal(1, telegram.Count("sendMessage"));
-+    }
-+
-+    [Fact]
-+    public async Task TheAnnouncement_InTheLanguageOfTheAdministrator()
-+    {
-+        await SendAsync(Message(Admin, "/status", "en"));
-+        await telegram.WaitAsync("sendMessage");
-+        await telegram.WaitAsync("sendMessage");
-+
-+        using var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13"));
-+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-+
-+        var announcement = await telegram.WaitAsync("sendMessage");
-+        Assert.Contains("🆕 A new build is ready: <b>AndriiZ/ops-bot</b> v1.0.0.13", announcement.Text);
-+        Assert.Contains("<b>Changes since v1.0.0.12</b> (2):\n• First change\n• Second change", announcement.Text);
-+    }
-+
-+    [Fact]
-+    public async Task TheGitHubWebhook_NeedsTheSignature()
-+    {
-+        using var response = await PostGitHubAsync("release", ReleaseJson("v1.0.0.13"), secret: "wrong-secret-wrong-secret-wrong-secret");
-+
-+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-+        await Task.Delay(300, Token);
-+        Assert.Equal(0, telegram.Count("sendMessage"));
-+    }
-+
-+    [Theory]
-+    [InlineData("ping", "v1.0.0.13", "published", false, GitHubRepository)]
-+    [InlineData("release", "build-9", "published", false, GitHubRepository)]
-+    [InlineData("release", "v1.0.0.13", "deleted", false, GitHubRepository)]
-+    [InlineData("release", "v1.0.0.13", "published", true, GitHubRepository)]
-+    [InlineData("release", "v1.0.0.13", "published", false, "other/repo")]
-+    public async Task TheGitHubWebhook_IgnoresOtherEvents(string eventName, string tag, string action, bool draft, string repository)
-+    {
-+        using var response = await PostGitHubAsync(eventName, ReleaseJson(tag, action, draft, repository));
-+
-+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-+        await Task.Delay(300, Token);
-+        Assert.Equal(0, telegram.Count("sendMessage"));
-     }
- 
-     [Fact]
-@@ -166,6 +314,49 @@ public sealed class BotTests : IAsyncLifetime
-         Assert.Empty(Directory.GetFiles(host.Requests));
-     }
- 
-+    private async Task<HttpResponseMessage> PostGitHubAsync(string eventName, string json, string secret = GitHubSecret)
-+    {
-+        var body = Encoding.UTF8.GetBytes(json);
-+        var signature = "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
-+        using var request = new HttpRequestMessage(HttpMethod.Post, "/github/webhook") { Content = new ByteArrayContent(body) };
-+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-+        request.Headers.Add("X-GitHub-Event", eventName);
-+        request.Headers.Add("X-Hub-Signature-256", signature);
-+        return await client.SendAsync(request, Token);
-+    }
-+
-+    private static string ReleaseJson(string tag, string action = "published", bool draft = false, string repository = GitHubRepository) =>
-+        $$"""
-+        {
-+          "action": "{{action}}",
-+          "release": {
-+            "tag_name": "{{tag}}",
-+            "target_commitish": "0123456789abcdef0123456789abcdef01234567",
-+            "draft": {{(draft ? "true" : "false")}},
-+            "body": "Commit 0123456789abcdef0123456789abcdef01234567.\n\nChanges since v1.0.0.12:\n- 🇺🇦 Перша зміна 🇬🇧 First change\n- 🇺🇦 Друга зміна 🇬🇧 Second change"
-+          },
-+          "repository": { "full_name": "{{repository}}" }
-+        }
-+        """;
-+
-+    /// <summary>The texts of the buttons: "keyboard" is the menu under the input field, "inline_keyboard" the buttons of a message.</summary>
-+    private static string[] Buttons(Call call, string kind) =>
-+    [
-+        .. call.Json.GetProperty("reply_markup").GetProperty(kind).EnumerateArray()
-+            .SelectMany(row => row.EnumerateArray())
-+            .Select(button => button.GetProperty("text").GetString()!),
-+    ];
-+
-+    private static async Task UntilAsync(Func<bool> condition)
-+    {
-+        for (var i = 0; i < 100 && !condition(); i++)
-+        {
-+            await Task.Delay(100, TestContext.Current.CancellationToken);
-+        }
-+
-+        Assert.True(condition());
-+    }
-+
-     private async Task SendAsync(string update)
-     {
-         using var content = new StringContent(update, Encoding.UTF8, "application/json");
-@@ -195,6 +386,8 @@ public sealed class BotTests : IAsyncLifetime
-     {
-         private readonly ConcurrentQueue<Call> calls = new();
- 
-+        public int Count(string method) => calls.Count(c => c.Method == method);
-+
-         public async Task<Call> WaitAsync(string method)
-         {
-             for (var i = 0; i < 100; i++)
-@@ -240,6 +433,25 @@ public sealed class BotTests : IAsyncLifetime
-         public bool Taken { get; set; }
-     }
- 
-+    /// <summary>Keeps the starts of the proxy check instead of a check in the background.</summary>
-+    private sealed class FakeProxyCheck : IProxyCheck
-+    {
-+        public List<(long ChatId, int MessageId, Language Language)> Starts { get; } = [];
-+
-+        public bool IsRunning { get; set; }
-+
-+        public bool TryStart(long chatId, int messageId, Language language)
-+        {
-+            if (IsRunning)
++            var now = time.GetUtcNow().UtcDateTime;
++            if (crashed && File.Exists(NotifiedFile)
++                && DateTime.TryParse(File.ReadAllText(NotifiedFile), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var notifiedAt)
++                && now - notifiedAt < CrashLoopQuietPeriod)
 +            {
 +                return false;
 +            }
 +
-+            Starts.Add((chatId, messageId, language));
++            Directory.CreateDirectory(opsOptions.Value.StateDirectory);
++            File.WriteAllText(NotifiedFile, now.ToString("O", CultureInfo.InvariantCulture));
++            return true;
++        }
++        catch (IOException e)
++        {
++            LogMarkFailed(e);
 +            return true;
 +        }
 +    }
 +
-     private sealed class FakeSystem : ISystemCommands
++    /// <summary>Writes the new mark. Returns the parts of the previous mark (state, version, time) or null.</summary>
++    private string[]? ReplaceMark(string value)
++    {
++        try
++        {
++            var previous = File.Exists(MarkFile) ? File.ReadAllText(MarkFile).Trim().Split('|') : null;
++            Directory.CreateDirectory(opsOptions.Value.StateDirectory);
++            File.WriteAllText(MarkFile, value);
++            return previous;
++        }
++        catch (IOException e)
++        {
++            LogMarkFailed(e);
++            return null;
++        }
++    }
++
++    /// <summary>
++    /// A message to the administrators, each in the own language. A failure of Telegram (or a time limit at the stop)
++    /// must not stop the start or the stop of the bot.
++    /// </summary>
++    private async Task SendAsync(Func<Texts, Card> message, CancellationToken cancellationToken)
++    {
++        try
++        {
++            await notifier.BroadcastAsync(message, cancellationToken);
++        }
++        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
++        {
++            LogSendFailed(e.Message);
++        }
++    }
++
++    [LoggerMessage(Level = LogLevel.Warning, Message = "A start after a crash: the message to the administrators is skipped (sent recently)")]
++    private partial void LogCrashLoop();
++
++    [LoggerMessage(Level = LogLevel.Warning, Message = "Cannot write the state of the start to the state directory")]
++    private partial void LogMarkFailed(Exception exception);
++
++    [LoggerMessage(Level = LogLevel.Warning, Message = "Cannot send the message about the start or the stop: {Error}")]
++    private partial void LogSendFailed(string error);
++}
+diff --git a/src/OpsBot/Chat/Notifier.cs b/src/OpsBot/Chat/Notifier.cs
+index 853d165..cfe3ed7 100644
+--- a/src/OpsBot/Chat/Notifier.cs
++++ b/src/OpsBot/Chat/Notifier.cs
+@@ -25,9 +25,10 @@ internal sealed partial class Notifier(
+                 await bot.SendMessage(admin, card.Text, ParseMode.Html, replyMarkup: card.Keyboard, linkPreviewOptions: NoPreview,
+                     cancellationToken: cancellationToken);
+             }
+-            catch (ApiRequestException e)
++            catch (RequestException e)
+             {
+-                // An administrator who did not start the bot cannot get messages.
++                // An administrator who did not start the bot cannot get messages. A network failure to Telegram is the same
++                // for this administrator: the message must still go to the others.
+                 LogFailed(admin, e.Message);
+             }
+         }
+diff --git a/src/OpsBot/Chat/Texts.cs b/src/OpsBot/Chat/Texts.cs
+index 5324d67..8b75481 100644
+--- a/src/OpsBot/Chat/Texts.cs
++++ b/src/OpsBot/Chat/Texts.cs
+@@ -159,6 +159,18 @@ internal sealed class Texts
+         };
+     }
+ 
++    // The start and the stop of the bot (LifecycleNotifier).
++    public string BotStarted(string version) => T($"🟢 Бот запущено. Версія {version}.", $"🟢 The bot started. Version {version}.");
++    public string PreviousVersion(string version) => T($"\nПопередня версія: {version}.", $"\nPrevious version: {version}.");
++    public string PreviousRunCrashed(string version, string? since) => T(
++        $"\n⚠️ Попередній запуск ({version}{(since is null ? "" : " з " + since)}) завершився без штатної зупинки: "
++        + "збій, примусова зупинка або перезавантаження сервера. Деталі: <code>journalctl -u ops-bot</code>.",
++        $"\n⚠️ The previous run ({version}{(since is null ? "" : " since " + since)}) did not stop correctly: "
++        + "a crash, a forced stop or a restart of the server. Details: <code>journalctl -u ops-bot</code>.");
++    public string BotStopping(string version, string? uptime) => T(
++        $"🔴 Бот зупиняється (версія {version}{(uptime is null ? "" : ", працював " + uptime)}).",
++        $"🔴 The bot is stopping (version {version}{(uptime is null ? "" : ", ran for " + uptime)}).");
++
+     // The announcement of a new build from the GitHub webhook.
+     public string ReleaseAnnounced(string repository, string tag, string? commit)
      {
-         public Task<string?> RunAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
-diff --git a/tests/OpsBot.Tests/FakeBotApi.cs b/tests/OpsBot.Tests/FakeBotApi.cs
+diff --git a/src/OpsBot/Options.cs b/src/OpsBot/Options.cs
+index 27c7a96..64da9f8 100644
+--- a/src/OpsBot/Options.cs
++++ b/src/OpsBot/Options.cs
+@@ -21,6 +21,9 @@ public sealed class BotOptions
+ 
+     /// <summary>Optional proxy for the Bot API, for example <c>socks5://127.0.0.1:1080</c>.</summary>
+     public string? Proxy { get; set; }
++
++    /// <summary>Send a message to the administrators when the bot starts and stops (the tests do not do this).</summary>
++    public bool NotifyLifecycle { get; set; } = true;
+ }
+ 
+ /// <summary>The services on this host (section <c>Ops</c>, README.md §2).</summary>
+diff --git a/src/OpsBot/ServiceCollectionExtensions.cs b/src/OpsBot/ServiceCollectionExtensions.cs
+index 933e6ed..b5adf79 100644
+--- a/src/OpsBot/ServiceCollectionExtensions.cs
++++ b/src/OpsBot/ServiceCollectionExtensions.cs
+@@ -59,6 +59,7 @@ public static partial class ServiceCollectionExtensions
+         services.AddHostedService<ResultWatcher>();
+         services.AddHostedService<ServiceMonitor>();
+         services.AddHostedService<ReachabilityWorker>();
++        services.AddHostedService<LifecycleNotifier>();
+         return services;
+     }
+ 
+diff --git a/tests/OpsBot.Tests/BotTests.cs b/tests/OpsBot.Tests/BotTests.cs
+index a1c20a1..6328ec9 100644
+--- a/tests/OpsBot.Tests/BotTests.cs
++++ b/tests/OpsBot.Tests/BotTests.cs
+@@ -41,6 +41,7 @@ public sealed class BotTests : IAsyncLifetime
+             builder.UseSetting("Bot:WebhookSecret", Secret);
+             builder.UseSetting("Bot:AdminIds:0", Admin.ToString());
+             builder.UseSetting("Ops:MonitorInterval", "01:00:00");
++            builder.UseSetting("Bot:NotifyLifecycle", "false");
+             builder.UseSetting("GitHub:WebhookSecret", GitHubSecret);
+             builder.UseSetting("GitHub:Repository", GitHubRepository);
+             foreach (var (key, value) in host.Settings)
+diff --git a/tests/OpsBot.Tests/LifecycleNotifierTests.cs b/tests/OpsBot.Tests/LifecycleNotifierTests.cs
 new file mode 100644
-index 0000000..e07fdd4
+index 0000000..4ec1e50
 --- /dev/null
-+++ b/tests/OpsBot.Tests/FakeBotApi.cs
-@@ -0,0 +1,41 @@
-+using System.Net;
-+using System.Text;
-+using System.Text.Json;
-+
-+namespace OpsBot.Tests;
-+
-+/// <summary>A Bot API that keeps the messages (<c>sendMessage</c>) and gives the minimal correct answers.</summary>
-+internal sealed class FakeBotApi : HttpMessageHandler
-+{
-+    private readonly List<(long ChatId, string Text)> sent = [];
-+
-+    public IReadOnlyList<(long ChatId, string Text)> SentTo(long chatId)
-+    {
-+        lock (sent)
-+        {
-+            return [.. sent.Where(m => m.ChatId == chatId)];
-+        }
-+    }
-+
-+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-+    {
-+        var method = request.RequestUri!.Segments[^1];
-+        var body = request.Content is null ? "{}" : await request.Content.ReadAsStringAsync(cancellationToken);
-+        if (method == "sendMessage")
-+        {
-+            using var json = JsonDocument.Parse(body);
-+            lock (sent)
-+            {
-+                sent.Add((json.RootElement.GetProperty("chat_id").GetInt64(), json.RootElement.GetProperty("text").GetString()!));
-+            }
-+        }
-+
-+        var result = method is "sendMessage" or "editMessageText"
-+            ? "{\"message_id\":9,\"date\":1792563600,\"chat\":{\"id\":1,\"type\":\"private\"},\"text\":\"x\"}"
-+            : "true";
-+        return new HttpResponseMessage(HttpStatusCode.OK)
-+        {
-+            Content = new StringContent($"{{\"ok\":true,\"result\":{result}}}", Encoding.UTF8, "application/json"),
-+        };
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/ProxyCheckTests.cs b/tests/OpsBot.Tests/ProxyCheckTests.cs
-new file mode 100644
-index 0000000..5ca307e
---- /dev/null
-+++ b/tests/OpsBot.Tests/ProxyCheckTests.cs
-@@ -0,0 +1,134 @@
-+using System.Net;
-+using Microsoft.Extensions.DependencyInjection;
-+using Microsoft.Extensions.Options;
-+using OpsBot.Chat;
-+using OpsBot.Networking;
-+
-+namespace OpsBot.Tests;
-+
-+/// <summary>/proxy: an administrator examines the proxies now (the buttons and the commands are in <see cref="BotTests"/>).</summary>
-+public class ProxyCheckTests
-+{
-+    private const string BotUrl = "https://bot.example.test/telegram/webhook";
-+
-+    [Fact]
-+    public void Report_shows_each_proxy_and_the_proxy_in_use()
-+    {
-+        Assert.Equal(Texts.Uk.NoProxies, Cards.ProxyReport(Texts.Uk, []).Text);
-+
-+        var report = Cards.ProxyReport(Texts.Uk,
-+        [
-+            new("10.0.0.1:1080", [new(ProxyCheckStep.Connect, new Failure("проксі не відповідає за 20 с", "the proxy does not answer in 20 s"))]),
-+            new("10.0.0.2:1080", [new(ProxyCheckStep.Connect, null), new(ProxyCheckStep.Bot, null)]),
-+        ]).Text;
-+
-+        Assert.Contains("❌ <b>1.</b> <code>10.0.0.1:1080</code> (головний)\n    ❌ з'єднання й вхід: проксі не відповідає за 20 с\n    ⏭ Інші перевірки пропущено.", report, StringComparison.Ordinal);
-+        Assert.Contains("✅ <b>2.</b> <code>10.0.0.2:1080</code> (резервний)\n    ✅ з'єднання й вхід\n    ✅ бот ззовні (вебхук)", report, StringComparison.Ordinal);
-+        Assert.EndsWith("йде через резервний (10.0.0.2:1080).", report, StringComparison.Ordinal);
-+    }
-+
-+    [Fact]
-+    public void Report_in_english_and_with_a_main_proxy_that_works()
-+    {
-+        var report = Cards.ProxyReport(Texts.En,
-+        [
-+            new("10.0.0.1:1080", [new(ProxyCheckStep.Connect, null), new(ProxyCheckStep.Bot, Failure.Same("HTTP 502 Bad Gateway"))]),
-+        ]).Text;
-+
-+        Assert.Contains("⚠️ <b>1.</b> <code>10.0.0.1:1080</code> (main)\n    ✅ connection and login\n    ❌ the bot from outside (webhook): HTTP 502 Bad Gateway", report, StringComparison.Ordinal);
-+        Assert.EndsWith("No proxy works fully: the check of the bot from outside may not work.", report, StringComparison.Ordinal);
-+
-+        var ok = Cards.ProxyReport(Texts.En, [new("10.0.0.1:1080", [new(ProxyCheckStep.Connect, null), new(ProxyCheckStep.Bot, null)])]).Text;
-+        Assert.EndsWith("The check of the bot from outside goes through the main proxy.", ok, StringComparison.Ordinal);
-+    }
-+
-+    [Fact]
-+    public async Task Checker_examines_each_proxy_through_this_proxy_only()
-+    {
-+        var probe = new FakeProbe();
-+        probe.Failures["10.0.0.3:1080"] = new("проксі не прийняв логін або пароль", "the proxy did not accept the user name or password");
-+        var reachability = new FakeHandler { Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized) };
-+        var checker = Create(probe, reachability, new Dictionary<string, string?>
-+        {
-+            ["Reachability:Url"] = BotUrl,
-+            ["Reachability:Proxy"] = "socks5://10.0.0.1:1080",
-+            ["Reachability:Proxies:0:Url"] = "socks5://10.0.0.3:1080",
-+        });
-+
-+        var results = await checker.CheckAsync(TestContext.Current.CancellationToken);
-+
-+        Assert.Equal(["10.0.0.1:1080", "10.0.0.3:1080"], results.Select(r => r.Address));
-+        Assert.Equal([new ProxyStepResult(ProxyCheckStep.Connect, null), new ProxyStepResult(ProxyCheckStep.Bot, null)], results[0].Steps);
-+        var failed = Assert.Single(results[1].Steps);
-+        Assert.Equal(ProxyCheckStep.Connect, failed.Step);
-+        Assert.Equal("проксі не прийняв логін або пароль", failed.Failure?.Uk);
-+
-+        // The request goes only through the main proxy: the second proxy did not pass the login.
-+        var request = Assert.Single(reachability.Requests);
-+        Assert.Equal((HttpMethod.Post, new Uri(BotUrl)), (request.Method, request.RequestUri));
-+        Assert.True(request.Options.TryGetValue(ProxyFailoverHandler.OnlyProxy, out var used));
-+        Assert.Equal("socks5://10.0.0.1:1080", used);
-+    }
-+
-+    [Fact]
-+    public async Task A_wrong_answer_of_the_bot_is_a_failure_and_401_is_not()
-+    {
-+        var reachability = new FakeHandler { Next = _ => new HttpResponseMessage(HttpStatusCode.BadGateway) };
-+        var checker = Create(new FakeProbe(), reachability, new Dictionary<string, string?>
-+        {
-+            ["Reachability:Url"] = BotUrl,
-+            ["Reachability:Proxy"] = "socks5://10.0.0.1:1080",
-+        });
-+
-+        var result = Assert.Single(await checker.CheckAsync(TestContext.Current.CancellationToken));
-+        Assert.False(result.Works);
-+        Assert.Contains("HTTP 502", result.Steps[1].Failure?.En, StringComparison.Ordinal);
-+
-+        reachability.Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-+        Assert.True(Assert.Single(await checker.CheckAsync(TestContext.Current.CancellationToken)).Works);
-+    }
-+
-+    [Fact]
-+    public async Task Checker_without_proxies_gives_no_results()
-+    {
-+        var checker = Create(new FakeProbe(), new FakeHandler(), new Dictionary<string, string?> { ["Reachability:Url"] = BotUrl });
-+
-+        Assert.Empty(await checker.CheckAsync(TestContext.Current.CancellationToken));
-+    }
-+
-+    private static ProxyChecker Create(FakeProbe probe, FakeHandler reachability, Dictionary<string, string?> settings)
-+    {
-+        var options = ReachabilityMonitorTests.Options(settings);
-+        var services = new ServiceCollection();
-+        services.AddSingleton<IOptions<ReachabilityOptions>>(Microsoft.Extensions.Options.Options.Create(options));
-+        services.AddSingleton<IProxyProbe>(probe);
-+        services.AddSingleton<ProxyChecker>();
-+        services.AddHttpClient(ReachabilityMonitor.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => reachability);
-+        return services.BuildServiceProvider().GetRequiredService<ProxyChecker>();
-+    }
-+
-+    private sealed class FakeProbe : IProxyProbe
-+    {
-+        public Dictionary<string, Failure> Failures { get; } = [];
-+
-+        public Task<Failure?> CheckAsync(ProxyEndpoint proxy, CancellationToken cancellationToken) =>
-+            Task.FromResult(Failures.GetValueOrDefault(proxy.Address));
-+    }
-+
-+    private sealed class FakeHandler : HttpMessageHandler
-+    {
-+        public Func<HttpRequestMessage, HttpResponseMessage> Next { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.OK);
-+
-+        public List<HttpRequestMessage> Requests { get; } = [];
-+
-+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-+        {
-+            lock (Requests)
-+            {
-+                Requests.Add(request);
-+            }
-+
-+            return Task.FromResult(Next(request));
-+        }
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/ProxyFailoverHandlerTests.cs b/tests/OpsBot.Tests/ProxyFailoverHandlerTests.cs
-new file mode 100644
-index 0000000..d218df6
---- /dev/null
-+++ b/tests/OpsBot.Tests/ProxyFailoverHandlerTests.cs
-@@ -0,0 +1,138 @@
-+using System.Net;
-+using System.Text;
-+using Microsoft.Extensions.Time.Testing;
-+using OpsBot.Networking;
-+
-+namespace OpsBot.Tests;
-+
-+/// <summary>The change to the next proxy when the main proxy does not work.</summary>
-+public class ProxyFailoverHandlerTests
-+{
-+    private const string Url = "https://bot.example.test/telegram/webhook";
-+
-+    [Fact]
-+    public async Task Main_proxy_goes_first_and_next_proxy_after_failure()
-+    {
-+        var (client, main, reserve, _, failures) = Create();
-+        var ct = TestContext.Current.CancellationToken;
-+
-+        using (var response = await client.GetAsync(Url, ct))
-+        {
-+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-+        }
-+
-+        Assert.Equal(1, main.Count);
-+        Assert.Equal(0, reserve.Count);
-+
-+        main.Fail = true;
-+        using (var response = await client.GetAsync(Url, ct))
-+        {
-+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-+        }
-+
-+        Assert.Equal(2, main.Count);
-+        Assert.Equal(1, reserve.Count);
-+        Assert.Equal(["main:1080"], failures);
-+    }
-+
-+    [Fact]
-+    public async Task Failed_proxy_waits_then_main_proxy_is_tried_again()
-+    {
-+        var (client, main, reserve, time, _) = Create();
-+        var ct = TestContext.Current.CancellationToken;
-+        main.Fail = true;
-+        (await client.GetAsync(Url, ct)).Dispose();
-+        main.Fail = false;
-+
-+        // During the wait period, the reserve proxy goes first.
-+        (await client.GetAsync(Url, ct)).Dispose();
-+        Assert.Equal(1, main.Count);
-+        Assert.Equal(2, reserve.Count);
-+
-+        time.Advance(ProxyFailoverHandler.DefaultRetryAfter);
-+        (await client.GetAsync(Url, ct)).Dispose();
-+        Assert.Equal(2, main.Count);
-+        Assert.Equal(2, reserve.Count);
-+    }
-+
-+    [Fact]
-+    public async Task All_proxies_fail_gives_reasons_of_all()
-+    {
-+        var (client, main, reserve, _, _) = Create();
-+        main.Fail = true;
-+        reserve.Fail = true;
-+
-+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(Url, TestContext.Current.CancellationToken));
-+
-+        Assert.Contains("main:1080: Connection refused", ex.Message, StringComparison.Ordinal);
-+        Assert.Contains("reserve:1080: Connection refused", ex.Message, StringComparison.Ordinal);
-+    }
-+
-+    [Fact]
-+    public async Task Request_content_goes_again_through_next_proxy()
-+    {
-+        var (client, main, reserve, _, _) = Create();
-+        main.Fail = true;
-+
-+        using var content = new StringContent("{\"a\":1}", Encoding.UTF8, "application/json");
-+        (await client.PostAsync(Url, content, TestContext.Current.CancellationToken)).Dispose();
-+
-+        Assert.Equal("{\"a\":1}", reserve.LastBody);
-+        Assert.Equal("application/json", reserve.LastContentType);
-+    }
-+
-+    [Fact]
-+    public async Task Only_proxy_option_uses_one_proxy_without_failover()
-+    {
-+        var (client, main, reserve, _, _) = Create();
-+        reserve.Fail = true;
-+        using var request = new HttpRequestMessage(HttpMethod.Get, Url);
-+        request.Options.Set(ProxyFailoverHandler.OnlyProxy, "socks5://reserve:1080");
-+
-+        await Assert.ThrowsAsync<HttpRequestException>(() => client.SendAsync(request, TestContext.Current.CancellationToken));
-+
-+        Assert.Equal(0, main.Count);
-+        Assert.Equal(1, reserve.Count);
-+    }
-+
-+    private static (HttpClient Client, FakeProxyHandler Main, FakeProxyHandler Reserve, FakeTimeProvider Time, List<string> Failures) Create()
-+    {
-+        var main = new FakeProxyHandler();
-+        var reserve = new FakeProxyHandler();
-+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 5, 9, 0, 0, TimeSpan.Zero));
-+        var failures = new List<string>();
-+        var handler = new ProxyFailoverHandler(
-+            [
-+                (new ProxyEndpoint { Url = "socks5://main:1080" }, main),
-+                (new ProxyEndpoint { Url = "socks5://reserve:1080" }, reserve),
-+            ],
-+            time,
-+            onFailure: (proxy, _) => failures.Add(proxy.Address));
-+        return (new HttpClient(handler), main, reserve, time, failures);
-+    }
-+
-+    private sealed class FakeProxyHandler : HttpMessageHandler
-+    {
-+        public bool Fail { get; set; }
-+        public int Count { get; private set; }
-+        public string? LastBody { get; private set; }
-+        public string? LastContentType { get; private set; }
-+
-+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-+        {
-+            Count++;
-+            if (Fail)
-+            {
-+                throw new HttpRequestException("Connection refused");
-+            }
-+
-+            if (request.Content is not null)
-+            {
-+                LastBody = await request.Content.ReadAsStringAsync(cancellationToken);
-+                LastContentType = request.Content.Headers.ContentType?.MediaType;
-+            }
-+
-+            return new HttpResponseMessage(HttpStatusCode.OK);
-+        }
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/ProxyProbeTests.cs b/tests/OpsBot.Tests/ProxyProbeTests.cs
-new file mode 100644
-index 0000000..bb3a97d
---- /dev/null
-+++ b/tests/OpsBot.Tests/ProxyProbeTests.cs
-@@ -0,0 +1,87 @@
-+using System.Net;
-+using System.Net.Sockets;
-+using System.Text;
-+using OpsBot.Networking;
-+
-+namespace OpsBot.Tests;
-+
-+/// <summary>The SOCKS5 greeting and login against a small local SOCKS5 server.</summary>
-+public class ProxyProbeTests
-+{
-+    [Fact]
-+    public async Task Socks5_proxy_with_correct_login_works()
-+    {
-+        using var server = new FakeSocks5Server("user", "secret");
-+
-+        Assert.Null(await Probe().CheckAsync(Endpoint(server.Port, "user", "secret"), TestContext.Current.CancellationToken));
-+        Assert.Equal("user:secret", await server.ReceivedLogin);
-+    }
-+
-+    [Fact]
-+    public async Task Wrong_password_is_a_proxy_failure()
-+    {
-+        using var server = new FakeSocks5Server("user", "secret");
-+
-+        var failure = await Probe().CheckAsync(Endpoint(server.Port, "user", "wrong"), TestContext.Current.CancellationToken);
-+
-+        Assert.Equal("проксі не прийняв логін або пароль", failure?.Uk);
-+        Assert.Equal("the proxy did not accept the user name or password", failure?.En);
-+    }
-+
-+    [Fact]
-+    public async Task Closed_port_is_a_proxy_failure()
-+    {
-+        var listener = new TcpListener(IPAddress.Loopback, 0);
-+        listener.Start();
-+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-+        listener.Stop();
-+
-+        Assert.NotNull(await Probe().CheckAsync(Endpoint(port, "user", "secret"), TestContext.Current.CancellationToken));
-+    }
-+
-+    private static ProxyProbe Probe() =>
-+        new(Microsoft.Extensions.Options.Options.Create(new ReachabilityOptions { Timeout = TimeSpan.FromSeconds(5) }));
-+
-+    private static ProxyEndpoint Endpoint(int port, string user, string password) =>
-+        new() { Url = $"socks5://127.0.0.1:{port}", Username = user, Password = password };
-+
-+    /// <summary>Accepts one client: the greeting with the method «user name and password», then the login (RFC 1929).</summary>
-+    private sealed class FakeSocks5Server : IDisposable
-+    {
-+        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-+
-+        public FakeSocks5Server(string user, string password)
-+        {
-+            listener.Start();
-+            ReceivedLogin = ServeAsync(user, password);
-+        }
-+
-+        public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
-+
-+        public Task<string> ReceivedLogin { get; }
-+
-+        public void Dispose() => listener.Stop();
-+
-+        private async Task<string> ServeAsync(string user, string password)
-+        {
-+            using var client = await listener.AcceptTcpClientAsync();
-+            var stream = client.GetStream();
-+            var greeting = new byte[3];
-+            await stream.ReadExactlyAsync(greeting);
-+            await stream.WriteAsync(new byte[] { 5, 2 });
-+
-+            var head = new byte[2];
-+            await stream.ReadExactlyAsync(head);
-+            var name = new byte[head[1]];
-+            await stream.ReadExactlyAsync(name);
-+            var length = new byte[1];
-+            await stream.ReadExactlyAsync(length);
-+            var pass = new byte[length[0]];
-+            await stream.ReadExactlyAsync(pass);
-+
-+            var login = $"{Encoding.UTF8.GetString(name)}:{Encoding.UTF8.GetString(pass)}";
-+            await stream.WriteAsync(new byte[] { 1, (byte)(login == $"{user}:{password}" ? 0 : 1) });
-+            return login;
-+        }
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/ReachabilityMonitorTests.cs b/tests/OpsBot.Tests/ReachabilityMonitorTests.cs
-new file mode 100644
-index 0000000..1e8fb9d
---- /dev/null
-+++ b/tests/OpsBot.Tests/ReachabilityMonitorTests.cs
-@@ -0,0 +1,323 @@
-+using System.Net;
-+using Microsoft.Extensions.Configuration;
-+using Microsoft.Extensions.DependencyInjection;
++++ b/tests/OpsBot.Tests/LifecycleNotifierTests.cs
+@@ -0,0 +1,136 @@
 +using Microsoft.Extensions.Logging.Abstractions;
 +using Microsoft.Extensions.Options;
 +using Microsoft.Extensions.Time.Testing;
 +using OpsBot.Chat;
-+using OpsBot.Networking;
 +using Telegram.Bot;
 +
 +namespace OpsBot.Tests;
 +
-+public sealed class ReachabilityMonitorTests : IDisposable
++/// <summary>The start and stop messages to the administrators, and the message about a run without a correct stop.</summary>
++public sealed class LifecycleNotifierTests : IDisposable
 +{
 +    private const long Admin = 1;
-+    private const string Url = "https://bot.example.test/telegram/webhook";
 +
 +    private readonly HostLayout host = new();
++    private readonly FakeBotApi telegram = new();
++    private readonly FakeTimeProvider time = new(new DateTimeOffset(2026, 11, 5, 9, 0, 0, TimeSpan.Zero));
 +
 +    public void Dispose() => host.Dispose();
 +
++    /// <summary>The time of the crash in the zone of the bot. The zone may be UTC where the system has no Europe/Kyiv.</summary>
++    private static string CrashTime { get; } =
++        Texts.Date(new DateTimeOffset(2026, 11, 5, 5, 0, 0, TimeSpan.Zero), BotHandler.FindZone("Europe/Kyiv"));
++
++    private string MarkFile => Path.Combine(host.State, "lifecycle");
++
 +    [Fact]
-+    public async Task Available_bot_gives_no_message()
++    public async Task Start_and_stop_send_messages_and_keep_the_mark()
 +    {
-+        var (monitor, telegram, handler, _, _) = Create();
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
++        var ct = TestContext.Current.CancellationToken;
++        var notifier = Create();
 +
-+        await monitor.CheckAsync(TestContext.Current.CancellationToken);
++        await notifier.StartedAsync(ct);
++        var start = Assert.Single(telegram.SentTo(Admin)).Text;
++        Assert.Equal($"🟢 Бот запущено. Версія {AppVersion.Current}.", start);
++        Assert.StartsWith($"running|{AppVersion.Current}|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
 +
-+        Assert.Empty(telegram.SentTo(Admin));
-+        var request = Assert.Single(handler.Requests);
-+        Assert.Equal(HttpMethod.Post, request.Method);
-+        Assert.Equal(new Uri(Url), request.RequestUri);
-+        Assert.False(request.Headers.Contains("X-Telegram-Bot-Api-Secret-Token"));
++        time.Advance(new TimeSpan(2, 5, 0));
++        await notifier.StoppingAsync(ct);
++        Assert.Equal($"🔴 Бот зупиняється (версія {AppVersion.Current}, працював 2 год 5 хв).", telegram.SentTo(Admin).Last().Text);
++        Assert.StartsWith($"stopped|{AppVersion.Current}|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
++
++        // A second stop of the host sends nothing.
++        await notifier.StoppingAsync(ct);
++        Assert.Equal(2, telegram.SentTo(Admin).Count);
++
++        // A start after a correct stop: no warning about a crash.
++        var next = Create();
++        await next.StartedAsync(ct);
++        Assert.Equal($"🟢 Бот запущено. Версія {AppVersion.Current}.", telegram.SentTo(Admin).Last().Text);
 +    }
 +
 +    [Fact]
-+    public async Task Alert_after_two_failures_repeat_after_period_and_message_at_recovery()
++    public async Task A_crash_is_reported_once_and_a_crash_loop_is_quiet()
 +    {
-+        var (monitor, telegram, handler, time, _) = Create();
 +        var ct = TestContext.Current.CancellationToken;
-+        handler.Next = _ => throw new HttpRequestException("Couldn't connect to server", new IOException("Connection refused"));
++        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
 +
-+        // One failure can be a short network problem.
-+        await monitor.CheckAsync(ct);
-+        Assert.Empty(telegram.SentTo(Admin));
++        await Create().StartedAsync(ct);
++        var start = Assert.Single(telegram.SentTo(Admin)).Text;
++        Assert.StartsWith("🟢 Бот запущено", start, StringComparison.Ordinal);
++        Assert.Contains("Попередня версія: 1.0.0.1", start, StringComparison.Ordinal);
++        Assert.Contains($"Попередній запуск (1.0.0.1 з {CrashTime}) завершився без штатної зупинки", start, StringComparison.Ordinal);
++        Assert.Contains("journalctl -u ops-bot", start, StringComparison.Ordinal);
 +
-+        time.Advance(TimeSpan.FromMinutes(5));
-+        await monitor.CheckAsync(ct);
-+        var alert = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.Contains("Бот недоступний ззовні", alert, StringComparison.Ordinal);
-+        Assert.Contains("Couldn't connect to server → Connection refused", alert, StringComparison.Ordinal);
-+        Assert.Contains(Url, alert, StringComparison.Ordinal);
-+
-+        // No more messages until the repeat period.
-+        time.Advance(TimeSpan.FromMinutes(5));
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
-+        await monitor.CheckAsync(ct);
++        // A crash again soon after the message (a crash loop): the next start does not send a message again.
++        time.Advance(TimeSpan.FromMinutes(1));
++        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
++        await Create().StartedAsync(ct);
 +        Assert.Single(telegram.SentTo(Admin));
 +
-+        time.Advance(TimeSpan.FromHours(3));
-+        await monitor.CheckAsync(ct);
++        // After the quiet period, the message comes again.
++        time.Advance(TimeSpan.FromMinutes(15));
++        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
++        await Create().StartedAsync(ct);
 +        Assert.Equal(2, telegram.SentTo(Admin).Count);
-+        Assert.Contains("HTTP 502", telegram.SentTo(Admin).Last().Text, StringComparison.Ordinal);
-+
-+        time.Advance(TimeSpan.FromMinutes(5));
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-+        await monitor.CheckAsync(ct);
-+        var recovered = telegram.SentTo(Admin).Last().Text;
-+        Assert.StartsWith("✅ Бот знову доступний ззовні", recovered, StringComparison.Ordinal);
-+        Assert.Contains("3 год 15 хв", recovered, StringComparison.Ordinal);
-+
-+        // A short failure after the recovery gives no message.
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
-+        await monitor.CheckAsync(ct);
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-+        await monitor.CheckAsync(ct);
-+        Assert.Equal(3, telegram.SentTo(Admin).Count);
 +    }
 +
 +    [Fact]
 +    public async Task The_message_comes_in_the_language_of_the_administrator()
 +    {
-+        var (monitor, telegram, handler, time, languages) = Create(o => o.FailuresBeforeAlert = 1);
 +        var ct = TestContext.Current.CancellationToken;
-+        languages.Set(Admin, Language.En);
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
++        new AdminLanguages(Options.Create(new OpsOptions { StateDirectory = host.State })).Set(Admin, Language.En);
++        File.WriteAllText(MarkFile, "running|1.0.0.1|2026-11-05T05:00:00.0000000Z");
++        var notifier = Create();
 +
-+        await monitor.CheckAsync(ct);
-+        var alert = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.Contains("The bot is not available from outside", alert, StringComparison.Ordinal);
-+        Assert.Contains("HTTP 502", alert, StringComparison.Ordinal);
++        await notifier.StartedAsync(ct);
++        var start = Assert.Single(telegram.SentTo(Admin)).Text;
++        Assert.StartsWith("🟢 The bot started.", start, StringComparison.Ordinal);
++        Assert.Contains("Previous version: 1.0.0.1", start, StringComparison.Ordinal);
++        Assert.Contains($"The previous run (1.0.0.1 since {CrashTime}) did not stop correctly", start, StringComparison.Ordinal);
 +
-+        time.Advance(new TimeSpan(2, 5, 0));
-+        handler.Next = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-+        await monitor.CheckAsync(ct);
-+        Assert.Contains("unavailable for about 2 h 5 min", telegram.SentTo(Admin).Last().Text, StringComparison.Ordinal);
++        time.Advance(TimeSpan.FromMinutes(45));
++        await notifier.StoppingAsync(ct);
++        Assert.Contains("ran for 45 min", telegram.SentTo(Admin).Last().Text, StringComparison.Ordinal);
 +    }
 +
 +    [Fact]
-+    public async Task Timeout_is_a_failure()
++    public async Task Switched_off_it_sends_nothing_and_writes_no_mark()
 +    {
-+        var (monitor, telegram, handler, _, _) = Create(o => o.FailuresBeforeAlert = 1);
-+        handler.Next = _ => throw new TaskCanceledException();
-+
-+        await monitor.CheckAsync(TestContext.Current.CancellationToken);
-+
-+        Assert.Contains("немає відповіді за 20 с", Assert.Single(telegram.SentTo(Admin)).Text, StringComparison.Ordinal);
-+    }
-+
-+    [Fact]
-+    public async Task Proxy_down_two_times_in_window_pauses_bot_check_until_proxy_works()
-+    {
-+        var proxy = new FakeProxy { Failure = "Connection refused" };
-+        var (monitor, telegram, handler, time, _) = Create(proxy: proxy);
 +        var ct = TestContext.Current.CancellationToken;
++        var notifier = Create(notify: false);
 +
-+        // A proxy failure is not a failure of the bot: no request to the bot, no message.
-+        await monitor.CheckAsync(ct);
-+        Assert.Empty(handler.Requests);
-+        Assert.Empty(telegram.SentTo(Admin));
-+
-+        time.Advance(TimeSpan.FromHours(2));
-+        await monitor.CheckAsync(ct);
-+        var alert = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.Contains("Проксі 10.0.0.1:1080 недоступний", alert, StringComparison.Ordinal);
-+        Assert.Contains("Connection refused", alert, StringComparison.Ordinal);
-+        Assert.Contains("призупинено", alert, StringComparison.Ordinal);
-+
-+        // While the proxy does not work, only the proxy is examined, and no more messages come.
-+        time.Advance(TimeSpan.FromHours(5));
-+        await monitor.CheckAsync(ct);
-+        Assert.Empty(handler.Requests);
-+        Assert.Single(telegram.SentTo(Admin));
-+
-+        proxy.Failure = null;
-+        await monitor.CheckAsync(ct);
-+        Assert.StartsWith("✅ Проксі 10.0.0.1:1080 знову доступний", telegram.SentTo(Admin).Last().Text, StringComparison.Ordinal);
-+        Assert.Single(handler.Requests);
-+    }
-+
-+    [Fact]
-+    public async Task Main_proxy_down_check_goes_through_reserve_proxy()
-+    {
-+        var proxy = new FakeProxy();
-+        proxy.Failures["10.0.0.1:1080"] = "Connection refused";
-+        var (monitor, telegram, handler, time, _) = Create(
-+            o => o.Proxies = [new ProxyEndpoint { Url = "socks5://10.0.0.2:1080" }, new ProxyEndpoint { Url = "socks5://10.0.0.3:1080" }],
-+            proxy);
-+        var ct = TestContext.Current.CancellationToken;
-+
-+        // The bot is examined through the first proxy that works.
-+        await monitor.CheckAsync(ct);
-+        var request = Assert.Single(handler.Requests);
-+        Assert.True(request.Options.TryGetValue(ProxyFailoverHandler.OnlyProxy, out var used));
-+        Assert.Equal("socks5://10.0.0.2:1080", used);
-+        Assert.Empty(telegram.SentTo(Admin));
-+
-+        time.Advance(TimeSpan.FromMinutes(5));
-+        await monitor.CheckAsync(ct);
-+        var alert = Assert.Single(telegram.SentTo(Admin)).Text;
-+        Assert.Contains("Проксі 10.0.0.1:1080 недоступний", alert, StringComparison.Ordinal);
-+        Assert.Contains("йде через проксі 10.0.0.2:1080", alert, StringComparison.Ordinal);
-+        Assert.Equal(2, handler.Requests.Count);
-+
-+        // The main proxy works again: the check goes through it.
-+        proxy.Failures.Clear();
-+        await monitor.CheckAsync(ct);
-+        Assert.Equal("✅ Проксі 10.0.0.1:1080 знову доступний.", telegram.SentTo(Admin).Last().Text);
-+        Assert.True(handler.Requests.Last().Options.TryGetValue(ProxyFailoverHandler.OnlyProxy, out used));
-+        Assert.Equal("socks5://10.0.0.1:1080", used);
-+    }
-+
-+    [Fact]
-+    public async Task Proxy_failures_far_apart_give_no_message()
-+    {
-+        var proxy = new FakeProxy { Failure = "Connection refused" };
-+        var (monitor, telegram, handler, time, _) = Create(proxy: proxy);
-+        var ct = TestContext.Current.CancellationToken;
-+
-+        await monitor.CheckAsync(ct);
-+        proxy.Failure = null;
-+        time.Advance(TimeSpan.FromHours(2));
-+        await monitor.CheckAsync(ct);
-+        proxy.Failure = "Connection refused";
-+        time.Advance(TimeSpan.FromHours(2));
-+        await monitor.CheckAsync(ct);
++        await notifier.StartedAsync(ct);
++        await notifier.StoppingAsync(ct);
 +
 +        Assert.Empty(telegram.SentTo(Admin));
-+        Assert.Single(handler.Requests);
++        Assert.False(File.Exists(MarkFile));
 +    }
 +
 +    [Fact]
-+    public void Url_and_proxy_come_from_the_settings()
++    public async Task A_failure_of_Telegram_does_not_stop_the_start()
 +    {
-+        var options = Options(new Dictionary<string, string?>
-+        {
-+            ["Bot:WebhookUrl"] = Url,
-+            ["Reachability:Proxy"] = "socks5://10.0.0.1:1080",
-+            ["Reachability:ProxyUsername"] = "user",
-+            ["Reachability:ProxyPassword"] = "secret",
-+        });
++        var ct = TestContext.Current.CancellationToken;
++        var notifier = Create(handler: new ThrowingHandler());
 +
-+        Assert.Equal(Url, options.Url);
-+        var proxy = Assert.Single(options.AllProxies());
-+        Assert.Equal("socks5://10.0.0.1:1080", proxy.Url);
-+        Assert.Equal("user", proxy.Username);
-+        Assert.True(options.IsActive);
++        await notifier.StartedAsync(ct);
++        await notifier.StoppingAsync(ct);
++
++        Assert.StartsWith("stopped|", File.ReadAllText(MarkFile), StringComparison.Ordinal);
 +    }
 +
-+    [Fact]
-+    public void Reserve_proxies_come_after_main_proxy()
++    private LifecycleNotifier Create(bool notify = true, HttpMessageHandler? handler = null)
 +    {
-+        var options = Options(new Dictionary<string, string?>
-+        {
-+            ["Bot:WebhookUrl"] = Url,
-+            ["Reachability:Proxy"] = "socks5://10.0.0.1:1080",
-+            ["Reachability:Proxies:0:Url"] = "socks5://10.0.0.2:1080",
-+            ["Reachability:Proxies:0:Username"] = "user2",
-+            ["Reachability:Proxies:1:Url"] = "socks5://10.0.0.3:1080",
-+        });
-+
-+        Assert.Equal(["10.0.0.1:1080", "10.0.0.2:1080", "10.0.0.3:1080"], options.AllProxies().Select(p => p.Address));
-+        Assert.Equal("user2", options.AllProxies()[1].Username);
-+        Assert.True(options.IsActive);
++        var bot = new TelegramBotClient("123456:TEST", new HttpClient(handler ?? telegram));
++        var botOptions = Options.Create(new BotOptions { AdminIds = [Admin], NotifyLifecycle = notify });
++        var opsOptions = Options.Create(new OpsOptions { StateDirectory = host.State, TimeZone = "Europe/Kyiv" });
++        var notifier = new Notifier(bot, botOptions, new AdminLanguages(opsOptions), NullLogger<Notifier>.Instance);
++        return new LifecycleNotifier(notifier, time, botOptions, opsOptions, NullLogger<LifecycleNotifier>.Instance);
 +    }
 +
-+    [Fact]
-+    public void Own_address_has_priority_and_no_proxy_turns_the_check_off()
++    private sealed class ThrowingHandler : HttpMessageHandler
 +    {
-+        var own = Options(new Dictionary<string, string?>
-+        {
-+            ["Bot:WebhookUrl"] = Url,
-+            ["Reachability:Url"] = "https://other.example.test/telegram/webhook",
-+            ["Reachability:Proxy"] = "socks5://10.0.0.2:1080",
-+        });
-+        Assert.Equal("https://other.example.test/telegram/webhook", own.Url);
-+
-+        Assert.False(Options(new Dictionary<string, string?> { ["Bot:WebhookUrl"] = Url }).IsActive);
-+        Assert.False(Options(new Dictionary<string, string?>
-+        {
-+            ["Bot:WebhookUrl"] = Url,
-+            ["Reachability:Proxy"] = "socks5://10.0.0.1:1080",
-+            ["Reachability:Enabled"] = "false",
-+        }).IsActive);
-+    }
-+
-+    internal static ReachabilityOptions Options(Dictionary<string, string?> settings)
-+    {
-+        var all = new Dictionary<string, string?>
-+        {
-+            ["Bot:Token"] = "123456:TEST",
-+            ["Bot:WebhookSecret"] = "test-secret",
-+            ["Bot:AdminIds:0"] = Admin.ToString(),
-+        };
-+        foreach (var (key, value) in settings)
-+        {
-+            all[key] = value;
-+        }
-+
-+        var services = new ServiceCollection();
-+        services.AddLogging();
-+        services.AddOpsBot(new ConfigurationBuilder().AddInMemoryCollection(all).Build());
-+        using var provider = services.BuildServiceProvider();
-+        return provider.GetRequiredService<IOptions<ReachabilityOptions>>().Value;
-+    }
-+
-+    private (ReachabilityMonitor Monitor, FakeBotApi Telegram, FakeHandler Handler, FakeTimeProvider Time, AdminLanguages Languages) Create(
-+        Action<ReachabilityOptions>? configure = null, FakeProxy? proxy = null)
-+    {
-+        var telegram = new FakeBotApi();
-+        var handler = new FakeHandler();
-+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 5, 6, 40, 0, TimeSpan.Zero));
-+        var services = new ServiceCollection();
-+        services.AddHttpClient(ReachabilityMonitor.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
-+        var provider = services.BuildServiceProvider();
-+
-+        var languages = new AdminLanguages(Microsoft.Extensions.Options.Options.Create(new OpsOptions { StateDirectory = host.State }));
-+        var notifier = new Notifier(
-+            new TelegramBotClient("123456:TEST", new HttpClient(telegram)),
-+            Microsoft.Extensions.Options.Options.Create(new BotOptions { AdminIds = [Admin] }),
-+            languages,
-+            NullLogger<Notifier>.Instance);
-+        var options = new ReachabilityOptions { Url = Url, Proxy = "socks5://10.0.0.1:1080" };
-+        configure?.Invoke(options);
-+        var monitor = new ReachabilityMonitor(
-+            provider.GetRequiredService<IHttpClientFactory>(),
-+            proxy ?? new FakeProxy(),
-+            notifier,
-+            time,
-+            Microsoft.Extensions.Options.Options.Create(options),
-+            NullLogger<ReachabilityMonitor>.Instance);
-+        return (monitor, telegram, handler, time, languages);
-+    }
-+
-+    private sealed class FakeProxy : IProxyProbe
-+    {
-+        /// <summary>The failure of all the proxies.</summary>
-+        public string? Failure { get; set; }
-+
-+        /// <summary>The failures of separate proxies by «host:port».</summary>
-+        public Dictionary<string, string> Failures { get; } = [];
-+
-+        public Task<Networking.Failure?> CheckAsync(ProxyEndpoint proxy, CancellationToken cancellationToken)
-+        {
-+            var text = Failure ?? Failures.GetValueOrDefault(proxy.Address);
-+            return Task.FromResult<Networking.Failure?>(text is null ? null : Networking.Failure.Same(text));
-+        }
-+    }
-+
-+    private sealed class FakeHandler : HttpMessageHandler
-+    {
-+        public Func<HttpRequestMessage, HttpResponseMessage> Next { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-+
-+        public List<HttpRequestMessage> Requests { get; } = [];
-+
-+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-+        {
-+            Requests.Add(request);
-+            return Task.FromResult(Next(request));
-+        }
-+    }
-+}
-diff --git a/tests/OpsBot.Tests/ReleaseNotesTests.cs b/tests/OpsBot.Tests/ReleaseNotesTests.cs
-new file mode 100644
-index 0000000..ca5d41a
---- /dev/null
-+++ b/tests/OpsBot.Tests/ReleaseNotesTests.cs
-@@ -0,0 +1,73 @@
-+using OpsBot.Services;
-+
-+namespace OpsBot.Tests;
-+
-+public class ReleaseNotesTests
-+{
-+    [Fact]
-+    public void Parses_changes_in_two_languages_and_ignores_other_lines()
-+    {
-+        var notes = ReleaseNotes.Parse(
-+            "Commit abc.\r\n\r\n" +
-+            "Changes since v1.0.0.5:\r\n- 🇺🇦 Перша зміна 🇬🇧 First change\r\n- 🇺🇦 Друга зміна 🇬🇧 Second change\r\n\r\nnot a change\r\n");
-+
-+        Assert.NotNull(notes);
-+        Assert.Equal("v1.0.0.5", notes.Since);
-+        Assert.Equal(["Перша зміна", "Друга зміна"], notes.Changes.Select(c => c.Uk));
-+        Assert.Equal(["First change", "Second change"], notes.Changes.Select(c => c.En));
-+        Assert.Equal(0, notes.Omitted);
-+    }
-+
-+    [Fact]
-+    public void A_change_without_the_flags_or_with_one_flag_has_the_same_text_in_both_languages()
-+    {
-+        var notes = ReleaseNotes.Parse("Changes:\n- Plain change\n- 🇺🇦 Тільки українською\n- 🇬🇧 English only\n");
-+
-+        Assert.NotNull(notes);
-+        Assert.Null(notes.Since);
-+        Assert.Equal([("Plain change", "Plain change"), ("Тільки українською", "Тільки українською"), ("English only", "English only")],
-+            notes.Changes.Select(c => (c.Uk, c.En)));
-+    }
-+
-+    [Fact]
-+    public void Long_lists_and_long_changes_are_cut()
-+    {
-+        var lines = string.Join('\n', Enumerable.Range(1, ReleaseNotes.MaxChanges + 5).Select(i => $"- change {i}"));
-+        var notes = ReleaseNotes.Parse($"Changes:\n{lines}");
-+
-+        Assert.NotNull(notes);
-+        Assert.Equal(ReleaseNotes.MaxChanges, notes.Changes.Count);
-+        Assert.Equal(5, notes.Omitted);
-+
-+        var long1 = ReleaseNotes.Parse($"Changes:\n- {new string('x', ReleaseNotes.MaxChangeLength + 100)}");
-+        Assert.Equal(ReleaseNotes.MaxChangeLength, Assert.Single(long1!.Changes).Uk.Length);
-+    }
-+
-+    [Theory]
-+    [InlineData(null)]
-+    [InlineData("")]
-+    [InlineData("Commit abc. Nothing else.")]
-+    public void A_description_without_a_list_gives_null(string? body) => Assert.Null(ReleaseNotes.Parse(body));
-+
-+    [Theory]
-+    [InlineData("v1.0.0.13", true)]
-+    [InlineData("v2.1", true)]
-+    [InlineData("1.0.0.13", false)]
-+    [InlineData("build-9", false)]
-+    [InlineData("v", false)]
-+    [InlineData("v1.0.0.1;rm", false)]
-+    public void A_release_tag_is_v_and_a_version(string tag, bool expected) => Assert.Equal(expected, ReleaseNotes.IsReleaseTag(tag));
-+
-+    [Fact]
-+    public void The_duration_is_in_the_language_of_the_texts()
-+    {
-+        Assert.Equal("3 год 15 хв", OpsBot.Chat.Texts.Uk.Duration(new TimeSpan(3, 15, 0)));
-+        Assert.Equal("3 h 15 min", OpsBot.Chat.Texts.En.Duration(new TimeSpan(3, 15, 0)));
-+        Assert.Equal("2 доби 5 год", OpsBot.Chat.Texts.Uk.Duration(new TimeSpan(2, 5, 30, 0)));
-+        Assert.Equal("5 діб", OpsBot.Chat.Texts.Uk.Duration(TimeSpan.FromDays(5)));
-+        Assert.Equal("11 діб", OpsBot.Chat.Texts.Uk.Duration(TimeSpan.FromDays(11)));
-+        Assert.Equal("1 доба", OpsBot.Chat.Texts.Uk.Duration(TimeSpan.FromDays(1)));
-+        Assert.Equal("45 min", OpsBot.Chat.Texts.En.Duration(TimeSpan.FromMinutes(45)));
-+        Assert.Equal("17 год", OpsBot.Chat.Texts.Uk.Duration(new TimeSpan(17, 10, 0), withMinutes: false));
++        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
++            throw new HttpRequestException("Connection refused");
 +    }
 +}

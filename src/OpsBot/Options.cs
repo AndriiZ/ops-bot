@@ -21,6 +21,9 @@ public sealed class BotOptions
 
     /// <summary>Optional proxy for the Bot API, for example <c>socks5://127.0.0.1:1080</c>.</summary>
     public string? Proxy { get; set; }
+
+    /// <summary>Send a message to the administrators when the bot starts and stops (the tests do not do this).</summary>
+    public bool NotifyLifecycle { get; set; } = true;
 }
 
 /// <summary>The services on this host (section <c>Ops</c>, README.md §2).</summary>

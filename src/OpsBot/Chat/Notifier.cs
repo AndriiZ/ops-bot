@@ -25,9 +25,10 @@ internal sealed partial class Notifier(
                 await bot.SendMessage(admin, card.Text, ParseMode.Html, replyMarkup: card.Keyboard, linkPreviewOptions: NoPreview,
                     cancellationToken: cancellationToken);
             }
-            catch (ApiRequestException e)
+            catch (RequestException e)
             {
-                // An administrator who did not start the bot cannot get messages.
+                // An administrator who did not start the bot cannot get messages. A network failure to Telegram is the same
+                // for this administrator: the message must still go to the others.
                 LogFailed(admin, e.Message);
             }
         }

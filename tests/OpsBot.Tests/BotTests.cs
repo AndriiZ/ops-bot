@@ -41,6 +41,7 @@ public sealed class BotTests : IAsyncLifetime
             builder.UseSetting("Bot:WebhookSecret", Secret);
             builder.UseSetting("Bot:AdminIds:0", Admin.ToString());
             builder.UseSetting("Ops:MonitorInterval", "01:00:00");
+            builder.UseSetting("Bot:NotifyLifecycle", "false");
             builder.UseSetting("GitHub:WebhookSecret", GitHubSecret);
             builder.UseSetting("GitHub:Repository", GitHubRepository);
             foreach (var (key, value) in host.Settings)

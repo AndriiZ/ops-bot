@@ -59,6 +59,7 @@ public static partial class ServiceCollectionExtensions
         services.AddHostedService<ResultWatcher>();
         services.AddHostedService<ServiceMonitor>();
         services.AddHostedService<ReachabilityWorker>();
+        services.AddHostedService<LifecycleNotifier>();
         return services;
     }
 

@@ -159,6 +159,18 @@ internal sealed class Texts
         };
     }
 
+    // The start and the stop of the bot (LifecycleNotifier).
+    public string BotStarted(string version) => T($"🟢 Бот запущено. Версія {version}.", $"🟢 The bot started. Version {version}.");
+    public string PreviousVersion(string version) => T($"\nПопередня версія: {version}.", $"\nPrevious version: {version}.");
+    public string PreviousRunCrashed(string version, string? since) => T(
+        $"\n⚠️ Попередній запуск ({version}{(since is null ? "" : " з " + since)}) завершився без штатної зупинки: "
+        + "збій, примусова зупинка або перезавантаження сервера. Деталі: <code>journalctl -u ops-bot</code>.",
+        $"\n⚠️ The previous run ({version}{(since is null ? "" : " since " + since)}) did not stop correctly: "
+        + "a crash, a forced stop or a restart of the server. Details: <code>journalctl -u ops-bot</code>.");
+    public string BotStopping(string version, string? uptime) => T(
+        $"🔴 Бот зупиняється (версія {version}{(uptime is null ? "" : ", працював " + uptime)}).",
+        $"🔴 The bot is stopping (version {version}{(uptime is null ? "" : ", ran for " + uptime)}).");
+
     // The announcement of a new build from the GitHub webhook.
     public string ReleaseAnnounced(string repository, string tag, string? commit)
     {
