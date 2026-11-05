@@ -38,6 +38,7 @@ echo
 echo "ops-bot: $ROOT. Далі (README.md §5):"
 echo "  1. sudo nano $config — токен від @BotFather, адреса webhook, AdminIds."
 echo "  2. Реверс-проксі з TLS: лише POST /telegram/webhook → 127.0.0.1:8095."
-echo "  3. На машині власника: deploy/build.sh --upload HOST"
+echo "  3. Артефакт з релізу GitHub (без sudo): bash $here/fetch-release.sh"
+echo "     або на машині власника: deploy/build.sh --upload HOST"
 echo "  4. Перший деплой: sudo $ROOT/bin/deploy.sh $ROOT/artifacts/ops-bot-<VERSION>.tar.gz"
 echo "Сервіси підключаються своїми setup.sh (template/setup-service.sh додає їх у $ROOT/configs/services)."

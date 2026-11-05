@@ -139,14 +139,19 @@ Co-Authored-By: …
        respond 404
    }
    ```
-5. На машині власника:
-   ```bash
-   deploy/build.sh --upload HOST
-   ```
-   У PowerShell 7.4+ на Windows:
-   ```powershell
-   deploy/build.ps1 -Upload HOST
-   ```
+5. Взяти артефакт — з релізу GitHub (§10) або зібрати самому.
+   - З релізу GitHub: на хості, від користувача, який запускав setup (він власник `artifacts/`), без sudo:
+     ```bash
+     bash ops-bot-setup/deploy/fetch-release.sh
+     ```
+   - Зібрати на машині власника і завантажити:
+     ```bash
+     deploy/build.sh --upload HOST
+     ```
+     У PowerShell 7.4+ на Windows:
+     ```powershell
+     deploy/build.ps1 -Upload HOST
+     ```
 6. Перший деплой — вручну на хості (далі бот оновлює й себе):
    ```bash
    sudo /opt/ops-bot/bin/deploy.sh /opt/ops-bot/artifacts/ops-bot-<VERSION>.tar.gz
@@ -196,4 +201,25 @@ sudo bash template/tests/deploy.test.sh
 - `deploy-scripts` — `template/tests/deploy.test.sh` від root.
 - `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz` і `.sha256`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
 
-Артефакт з релізу кладуть на хост у `/opt/ops-bot/artifacts/` (спершу `.tar.gz`, потім `.sha256`) і розгортають з бота чи вручну (§5).
+### Як взяти збірку з GitHub
+
+Репозиторій публічний, тому релізи завантажуються без токена. Артефакт має опинитися в `/opt/ops-bot/artifacts/`: спершу `.tar.gz`, потім `.sha256` (бот показує артефакт, лише коли є `.sha256`).
+
+1. **Скрипт на хості** (рекомендовано) — [`deploy/fetch-release.sh`](deploy/fetch-release.sh). Запускати від власника `artifacts/`, не від root. Скрипт бере найновіший реліз (або вказану версію), звіряє контрольну суму й кладе файли в `artifacts/`:
+   ```bash
+   bash ops-bot-setup/deploy/fetch-release.sh
+   ```
+   ```bash
+   bash ops-bot-setup/deploy/fetch-release.sh 1.0.0.4
+   ```
+   `OPS_REPO=owner/repo` задає інший репозиторій. Потім розгорнути з бота чи вручну (§5, крок 6). Для оновлення вже працюючого бота скрипт також підходить: нова версія з'являється в боті як 📦 і розгортається кнопкою.
+2. **Вручну:** завантажити обидва файли зі сторінки релізу (Releases → `v<VERSION>` → Assets) і скопіювати на хост, `.sha256` останнім:
+   ```bash
+   scp ops-bot-<VERSION>.tar.gz HOST:/opt/ops-bot/artifacts/
+   ```
+   ```bash
+   scp ops-bot-<VERSION>.tar.gz.sha256 HOST:/opt/ops-bot/artifacts/
+   ```
+3. **Приватний репозиторій:** скрипт не працюватиме без токена. Завантажити файли на машині власника (`gh release download v<VERSION> --repo owner/repo`) і скопіювати за п. 2.
+
+Лише `.tar.gz` і `.sha256` з релізу потрібні боту. Збірка на машині власника (`build.sh`, `build.ps1`) лишається запасним шляхом, наприклад для `linux-arm64` чи перевірки до пушу.
