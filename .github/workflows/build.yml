@@ -1,0 +1,82 @@
+# Build ops-bot on GitHub (README.md §3). The job "build" runs deploy/build.sh: tests, publish, VERSION, CHANGES.json.
+# A push to master also makes the release v<VERSION> with the artifact and its .sha256 file.
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rid:
+        description: Runtime of the artifact (a manual run makes no release)
+        type: choice
+        options: [linux-x64, linux-arm64]
+        default: linux-x64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  # A new push to a pull request replaces the old run. A run on master must finish: it makes the release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # VERSION is the number of commits, CHANGES.json is the history: both need all commits.
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build
+        env:
+          RID: ${{ inputs.rid || 'linux-x64' }}
+        run: bash deploy/build.sh --rid "$RID"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ops-bot-artifact
+          path: build/artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # The tests of deploy.sh and ops-runner.sh need root. They use only a temporary directory.
+  deploy-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test deploy.sh and ops-runner.sh
+        run: sudo bash template/tests/deploy.test.sh
+
+  release:
+    needs: [build, deploy-scripts]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ops-bot-artifact
+          path: artifacts
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          file=$(ls artifacts/*.tar.gz)
+          version=$(basename "$file" .tar.gz)
+          tag=v${version#ops-bot-}
+          # The notes are the English texts of CHANGES.json.
+          tar -xzOf "$file" CHANGES.json | jq -r '.changes[] | "- " + .en' > notes.md
+          [[ -s notes.md ]] || echo "No changes." > notes.md
+          # A second run for the same commit replaces the files of the release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$file" "$file.sha256" --clobber
+          else
+            gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md
+          fi

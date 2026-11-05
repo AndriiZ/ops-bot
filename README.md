@@ -187,3 +187,13 @@ dotnet test
 ```bash
 sudo bash template/tests/deploy.test.sh
 ```
+
+## 10. Збірка на GitHub
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) запускається на кожен push у `master`, на pull request і вручну (`workflow_dispatch` з вибором `linux-x64` чи `linux-arm64`).
+
+- `build` — `deploy/build.sh` (тести, `dotnet publish`, `VERSION`, `CHANGES.json`); артефакт зберігається як артефакт запуску на 30 днів.
+- `deploy-scripts` — `template/tests/deploy.test.sh` від root.
+- `release` — лише для push у `master`, після двох попередніх: реліз `v<VERSION>` з `ops-bot-<VERSION>.tar.gz` і `.sha256`; опис — англійські тексти з `CHANGES.json`. Ручний запуск релізу не створює.
+
+Артефакт з релізу кладуть на хост у `/opt/ops-bot/artifacts/` (спершу `.tar.gz`, потім `.sha256`) і розгортають з бота чи вручну (§5).
