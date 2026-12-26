@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 namespace OpsBot.Services;
 
 /// <summary>A service of the standard layout (README.md §2) and the parameters of its configs/service.env.</summary>
-/// <param name="GithubRepo">GITHUB_REPO of service.env: owner/repo of the releases that ops-runner can download. Null: none.</param>
+/// <param name="GithubRepo">GITHUB_REPO of service.env: owner/repo of the releases that ops-runner can download and deploy. Null: none.</param>
 public sealed record ServiceDefinition(string Id, string Root, string Title, string Unit, string HealthUrl, string? VersionUrl, string? GithubRepo = null)
 {
     public string ArtifactsDirectory => Path.Combine(Root, "artifacts");

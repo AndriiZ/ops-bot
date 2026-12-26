@@ -70,6 +70,11 @@ internal static class Cards
             rows.Add([Button(t.DeployButton(candidate), $"d:{service.Id}:{candidate}")]);
         }
 
+        if (pending is null && service.GithubRepo is not null)
+        {
+            rows.Add([Button(t.UpdateButton(PendingRequest.Latest), $"u:{service.Id}:{PendingRequest.Latest}")]);
+        }
+
         if (pending is null && state.Previous is { } target)
         {
             rows.Add([Button(t.RollbackButton(target), $"r:{service.Id}:{target}")]);
@@ -91,6 +96,13 @@ internal static class Cards
         ]));
     }
 
+    public static Card AskUpdate(Texts t, ServiceState state, string version) =>
+        new(t.AskUpdate(Html.Escape(state.Service.Title), version, state.Active, Html.Escape(state.Service.GithubRepo ?? "")), new InlineKeyboardMarkup(
+        [
+            [Button(t.ConfirmUpdate, $"U:{state.Service.Id}:{version}")],
+            [Button(t.Cancel, "s:" + state.Service.Id)],
+        ]));
+
     public static Card AskRollback(Texts t, ServiceState state, string version, IReadOnlyList<Change>? changes)
     {
         var text = new StringBuilder(t.AskRollback(Html.Escape(state.Service.Title), version, state.Active!));
@@ -108,6 +120,12 @@ internal static class Cards
     /// <summary>The result of ops-runner: what happened, the cause of a failure, the changes, the journal.</summary>
     public static Card Result(Texts t, PendingRequest request, string title, int exitCode, DeployLog log)
     {
+        if (request.Action == DeployAction.Update && exitCode == 1 && log.Code == "active")
+        {
+            return new Card(t.AlreadyLatest(Html.Escape(title), request.Version),
+                new InlineKeyboardMarkup([[Button(t.ServiceButton(title), "s:" + request.Service)]]));
+        }
+
         var text = new StringBuilder(t.Headline(request, Html.Escape(title), exitCode));
         var done = exitCode == 0;
         if (!done)
@@ -115,9 +133,10 @@ internal static class Cards
             text.Append("\n\n").Append(t.ReasonLine(t.Reason(log.Code), log.Detail));
         }
 
-        if (request.Action != DeployAction.Fetch)
+        // An update that did not download the release has no list of changes.
+        if (request.Action != DeployAction.Update || request.Changes is not null)
         {
-            var heading = request.Action == DeployAction.Deploy
+            var heading = request.Action is DeployAction.Deploy or DeployAction.Update
                 ? (done ? t.ChangesDeployed : t.ChangesNotDeployed)
                 : (done ? t.ChangesRemoved : t.ChangesNotRemoved);
             AppendChanges(text, t, heading, request.Changes);
@@ -132,14 +151,7 @@ internal static class Cards
             text.Append("\n\n").Append(t.DeployOutput).Append($"\n<pre>{Html.Escape(Html.Tail(log.Output, 1200))}</pre>");
         }
 
-        var rows = new List<InlineKeyboardButton[]>();
-        if (request.Action == DeployAction.Fetch && done)
-        {
-            rows.Add([Button(t.DeployButton(request.Version), $"d:{request.Service}:{request.Version}")]);
-        }
-
-        rows.Add([Button(t.ServiceButton(title), "s:" + request.Service)]);
-        return new Card(text.ToString(), new InlineKeyboardMarkup(rows));
+        return new Card(text.ToString(), new InlineKeyboardMarkup([[Button(t.ServiceButton(title), "s:" + request.Service)]]));
     }
 
     public static Card ArtifactArrived(Texts t, ServiceState state, string version, IReadOnlyList<Change>? changes)
@@ -219,13 +231,13 @@ internal static class Cards
 
     /// <summary>
     /// A new release on GitHub (from the webhook): the changes after the previous release.
-    /// <paramref name="fetchService"/> is the id of the service whose GITHUB_REPO is this repository: the button "f:id:version"
-    /// asks ops-runner to download the artifact. Null: no such service, or the artifact is not necessary.
+    /// <paramref name="updateService"/> is the id of the service whose GITHUB_REPO is this repository: the button "U:id:version"
+    /// asks ops-runner to download and deploy the release. Null: no such service, or the release is not newer.
     /// </summary>
-    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes, string? fetchService = null)
+    public static Card ReleaseAnnounced(Texts t, string repository, string tag, string? commit, ReleaseNotes? notes, string? updateService = null)
     {
         var text = new StringBuilder(t.ReleaseAnnounced(repository, tag, commit)).Append('\n')
-            .Append(fetchService is null ? t.ReleaseHint : t.ReleaseFetchHint);
+            .Append(updateService is null ? t.ReleaseHint : t.ReleaseUpdateHint);
         if (notes is not null && notes.Changes.Count > 0)
         {
             AppendChanges(text, t, t.ChangesSince(notes.Since), notes.Changes);
@@ -236,9 +248,9 @@ internal static class Cards
         }
 
         var version = tag[1..];
-        return new Card(text.ToString(), fetchService is null
+        return new Card(text.ToString(), updateService is null
             ? null
-            : new InlineKeyboardMarkup([[Button(t.FetchButton(version), $"f:{fetchService}:{version}")]]));
+            : new InlineKeyboardMarkup([[Button(t.UpdateButton(version), $"U:{updateService}:{version}")]]));
     }
 
     /// <summary>"Heading (N):" and the newest changes. Null: the release has no CHANGES.json.</summary>

@@ -10,13 +10,14 @@ public enum DeployAction
     Deploy,
     Rollback,
 
-    /// <summary>ops-runner downloads the artifact of a GitHub release into artifacts/ of the service.</summary>
-    Fetch,
+    /// <summary>ops-runner downloads the artifact of a GitHub release and deploys it.</summary>
+    Update,
 }
 
 /// <summary>
 /// A request that waits for ops-runner. The bot keeps the versions and the changes of the request:
 /// after a deploy, the release of <see cref="From"/> can be already removed.
+/// The version of an update can be <see cref="Latest"/>: ops-runner finds the latest release.
 /// </summary>
 public sealed record PendingRequest(
     string Id,
@@ -26,7 +27,10 @@ public sealed record PendingRequest(
     string? From,
     IReadOnlyList<Change>? Changes,
     long UserId,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt)
+{
+    public const string Latest = "latest";
+}
 
 /// <summary>
 /// The requests for ops-runner (README.md §4). The bot has no root rights: it writes a file
@@ -58,7 +62,7 @@ internal sealed partial class DeployRequests(IOptions<OpsOptions> options, TimeP
             // The name with a dot and .tmp does not match ops-runner.path; the rename gives the full file in one step.
             var directory = options.Value.RequestsDirectory;
             var temporary = Path.Combine(directory, $".{id}.tmp");
-            var verb = action switch { DeployAction.Deploy => "deploy", DeployAction.Rollback => "rollback", _ => "fetch" };
+            var verb = action switch { DeployAction.Deploy => "deploy", DeployAction.Rollback => "rollback", _ => "update" };
             File.WriteAllText(temporary, $"{verb} {service} {version}\n");
             File.Move(temporary, Path.Combine(directory, id + ".req"));
             return request;

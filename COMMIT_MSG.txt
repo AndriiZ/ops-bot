@@ -1,13 +1,17 @@
-Add the button "Statistics": uptime of the server and of the bot, free space
+Update a service from GitHub with one button, also from private repositories
 
-The command /stats and the menu button show the uptime of the server
-(/proc/uptime), the uptime of the bot (from the start of the process, with
-the version) and the free space of the file system of the services and of the
-root file system (one line when they are the same). The button "Refresh"
-changes the same message. The texts are in Ukrainian and in English. The
-menu version is 2, thus each administrator gets the new button once. The
-command is in the blue Menu button too.
+The button "Update to <VERSION>" of the announcement downloads the release
+and deploys it: the smoke test and the rollback are the same as for a
+deploy. Before, the button only downloaded the artifact. The card of a
+service has the button "Latest release from GitHub".
 
-Change-uk: Кнопка «Статистика» (/stats): аптайм сервера й бота, вільне місце на дисках
-Change-en: The button "Statistics" (/stats): uptime of the server and of the bot, free space of the disks
-Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+ops-runner: the request "update <id> <VERSION|latest>" replaces "fetch".
+For a private repository, it reads the read-only token from
+/opt/<id>/github-token (root) and uses the API of GitHub.
+
+The GitHub webhook accepts the repositories of all services
+(GITHUB_REPO), not only GitHub:Repository.
+
+Change-uk: Кнопка «Оновити» сама завантажує реліз з GitHub і розгортає його; працює і з приватними репозиторіями
+Change-en: The button "Update" downloads the release from GitHub and deploys it; private repositories work too
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

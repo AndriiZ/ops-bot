@@ -22,6 +22,7 @@ internal static partial class GitHubWebhookEndpoint
         HttpRequest request,
         IOptions<GitHubOptions> options,
         ReleaseAnnouncements announcements,
+        ServiceCatalog catalog,
         ILoggerFactory loggers,
         CancellationToken cancellationToken)
     {
@@ -69,7 +70,10 @@ internal static partial class GitHubWebhookEndpoint
             return Results.Ok();
         }
 
-        if (config.Repository.Length > 0 && !string.Equals(release.Repository, config.Repository, StringComparison.OrdinalIgnoreCase))
+        // The repositories of the services (GITHUB_REPO) are always accepted.
+        if (config.Repository.Length > 0
+            && !string.Equals(release.Repository, config.Repository, StringComparison.OrdinalIgnoreCase)
+            && !catalog.All().Any(s => string.Equals(s.GithubRepo, release.Repository, StringComparison.OrdinalIgnoreCase)))
         {
             LogOtherRepository(logger, release.Repository);
             return Results.Ok();
@@ -150,7 +154,7 @@ internal static partial class GitHubWebhookEndpoint
     [LoggerMessage(Level = LogLevel.Information, Message = "GitHub: a new release {Tag} of {Repository}, the announcement is sent")]
     private static partial void LogAnnounced(ILogger logger, string repository, string tag);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "GitHub: the event of the repository {Repository} is skipped (GitHub:Repository is another)")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "GitHub: the event of the repository {Repository} is skipped (GitHub:Repository is another, and no service has it in GITHUB_REPO)")]
     private static partial void LogOtherRepository(ILogger logger, string repository);
 }
 
@@ -182,9 +186,9 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, ServiceCatalog cat
             Directory.CreateDirectory(options.Value.StateDirectory);
             // The last 200 lines are enough: GitHub sends the same event again only after a failure.
             File.WriteAllLines(AnnouncedFile, announced.TakeLast(200));
-            var fetchService = await FetchServiceAsync(repository, tag, cancellationToken);
+            var updateService = await UpdateServiceAsync(repository, tag, cancellationToken);
             await notifier.BroadcastAsync(
-                t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes, fetchService), cancellationToken);
+                t => Cards.ReleaseAnnounced(t, Html.Escape(repository), Html.Escape(tag), commit, notes, updateService), cancellationToken);
             return true;
         }
         finally
@@ -194,10 +198,10 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, ServiceCatalog cat
     }
 
     /// <summary>
-    /// The id of the service whose GITHUB_REPO is this repository, when the button «Завантажити реліз» makes sense:
-    /// the release is newer than the active version and its artifact is not in artifacts/ yet. Else null.
+    /// The id of the service whose GITHUB_REPO is this repository, when the button «Оновити» makes sense:
+    /// the release is newer than the active version. Else null.
     /// </summary>
-    private async Task<string?> FetchServiceAsync(string repository, string tag, CancellationToken cancellationToken)
+    private async Task<string?> UpdateServiceAsync(string repository, string tag, CancellationToken cancellationToken)
     {
         var service = catalog.All().FirstOrDefault(s => string.Equals(s.GithubRepo, repository, StringComparison.OrdinalIgnoreCase));
         if (service is null)
@@ -207,6 +211,6 @@ internal sealed class ReleaseAnnouncements(Notifier notifier, ServiceCatalog cat
 
         var version = tag[1..];
         var state = await inspector.InspectAsync(service, cancellationToken);
-        return ReleaseVersion.IsNewer(version, state.Active) && !state.Artifacts.Contains(version) ? service.Id : null;
+        return ReleaseVersion.IsNewer(version, state.Active) ? service.Id : null;
     }
 }

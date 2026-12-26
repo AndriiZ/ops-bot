@@ -168,8 +168,12 @@ internal sealed class BotHandler(
             case ["px", "run"]:
                 notice = await RestartProxyCheckAsync(t, message, cancellationToken);
                 break;
-            case ["f", var id, var version]:
-                notice = await FetchAsync(t, message, query.From.Id, id, version, cancellationToken);
+            case ["u" or "U", var id, var version]:
+                notice = await UpdateAsync(t, message, query.From.Id, data[0], id, version, cancellationToken);
+                break;
+            case ["f", _, _]:
+                // The button "Download the release" of a message from an older version of the bot.
+                notice = t.Outdated;
                 break;
             case ["cmd", var menuCommand] when CommandMenu.IsMoreCommand(menuCommand):
                 await RunCommandAsync(menuCommand, message.Chat.Id, query.From.Id, t, cancellationToken);
@@ -205,13 +209,14 @@ internal sealed class BotHandler(
     }
 
     /// <summary>
-    /// The button "Download the release" ("f:id:version") of the announcement from GitHub: ops-runner downloads the artifact
-    /// into artifacts/. The press is the confirmation: the request changes no release.
+    /// The update from GitHub: ops-runner downloads the release and deploys it (the smoke test and the rollback are in deploy.sh).
+    /// "u" asks. "U" writes the request: the announcement of a release has this button, because it already shows the changes.
     /// </summary>
-    private async Task<string?> FetchAsync(Texts t, Message message, long userId, string id, string version, CancellationToken cancellationToken)
+    private async Task<string?> UpdateAsync(
+        Texts t, Message message, long userId, char step, string id, string version, CancellationToken cancellationToken)
     {
         // Only a service with GITHUB_REPO in service.env: ops-runner takes the repository from there, not from the request.
-        if (catalog.Find(id) is not { GithubRepo: not null } service || !ReleaseVersion.IsValid(version))
+        if (catalog.Find(id) is not { GithubRepo: not null } service || (version != PendingRequest.Latest && !ReleaseVersion.IsValid(version)))
         {
             return t.UnknownService;
         }
@@ -222,17 +227,18 @@ internal sealed class BotHandler(
         }
 
         var state = await inspector.InspectAsync(service, cancellationToken);
-        if (!ReleaseVersion.IsNewer(version, state.Active))
+        if (version != PendingRequest.Latest && !ReleaseVersion.IsNewer(version, state.Active))
         {
             return t.Outdated;
         }
 
-        if (state.Artifacts.Contains(version))
+        if (step == 'u')
         {
-            return t.ArtifactPresent;
+            await EditAsync(message, Cards.AskUpdate(t, state, version), cancellationToken);
+            return null;
         }
 
-        if (requests.Create(DeployAction.Fetch, id, version, state.Active, null, userId) is not { } request)
+        if (requests.Create(DeployAction.Update, id, version, state.Active, null, userId) is not { } request)
         {
             return t.Busy;
         }

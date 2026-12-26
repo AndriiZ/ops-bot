@@ -2,8 +2,8 @@
 # Run the deploy requests of ops-bot (README.md §4). The unit ops-runner.path starts this script
 # (through ops-runner.service) when a file data/requests/*.req exists.
 # The bot has no root rights: it only writes the request files. Thus this script examines each request strictly.
-# A request is one line: "deploy <service> <VERSION>", "rollback <service> <VERSION|->" or "fetch <service> <VERSION>".
-# "fetch" downloads the artifact of the GitHub release v<VERSION> into artifacts/ of the service (public repositories only).
+# A request is one line: "deploy <service> <VERSION>", "rollback <service> <VERSION|->" or "update <service> <VERSION|latest>".
+# "update" downloads the artifact of the GitHub release v<VERSION> into artifacts/ of the service and deploys it.
 # The repository is GITHUB_REPO=owner/repo in configs/service.env of the service: only root can change this file.
 # The result for the bot: data/results/<id>.log (the output of deploy.sh) and data/results/<id>.done (the exit code).
 # Exit code 126: the request is not correct; deploy.sh did not run.
@@ -20,8 +20,9 @@ ALLOWED=$BOT_ROOT/configs/services
 VERSION_RE='^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$'
 SERVICE_RE='^[a-z0-9][a-z0-9-]{0,31}$'
 REPO_RE='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
-# GITHUB_BASE and GITHUB_PROTO are for the tests only: the unit ops-runner.service does not set them.
+# GITHUB_BASE, GITHUB_API and GITHUB_PROTO are for the tests only: the unit ops-runner.service does not set them.
 GITHUB_BASE=${GITHUB_BASE:-https://github.com}
+GITHUB_API=${GITHUB_API:-https://api.github.com}
 GITHUB_PROTO=${GITHUB_PROTO:-=https}
 MAX_ARTIFACT=${MAX_ARTIFACT:-300000000}
 
@@ -43,11 +44,18 @@ reject() {
     finish "$id" 126
 }
 
-# Download the artifact of the release v<VERSION> into artifacts/ of the service. The output goes to the log of the request.
-# The last line is "@result <code> <detail>". The files go to a temporary directory first: a broken download leaves nothing
-# in artifacts/. The checksum file goes last: the bot shows an artifact only when this file exists.
+# The options of curl for GitHub.
+github() {
+    curl -fsSL --proto "$GITHUB_PROTO" --max-redirs 5 --connect-timeout 20 --max-time 300 --max-filesize "$MAX_ARTIFACT" "$@"
+}
+
+# Download the artifact of a GitHub release into artifacts/ of the service. $2 is a version or "latest".
+# The output goes to the log of the request: "@version <VERSION>" when the version is known, "@result <code> <detail>" after a failure.
+# The files go to a temporary directory first: a broken download leaves nothing in artifacts/.
+# The checksum file goes last: the bot shows an artifact only when this file exists.
+# A private repository needs the read-only token in the file github-token of the service (600, root). It uses the API of GitHub.
 fetch_release() {
-    local service=$1 version=$2 root=$3 repo dir file base tmp uid gid error name
+    local service=$1 version=$2 root=$3 repo dir file tmp uid gid error name url asset api=0
     dir=$root/artifacts
     repo=$(sed -n 's/^GITHUB_REPO=//p' "$root/configs/service.env" 2>/dev/null | head -n 1 | tr -d ' \r')
     if [[ ! $repo =~ $REPO_RE ]]; then
@@ -58,34 +66,66 @@ fetch_release() {
         echo "@result no-artifacts $dir"
         return 1
     fi
-    read -r uid gid <<< "$(stat -c '%u %g' "$dir")"
-    file=$service-$version.tar.gz
-    base=$GITHUB_BASE/$repo/releases/download/v$version
     tmp=$(mktemp -d /tmp/ops-fetch.XXXXXX) || { echo "@result download немає тимчасового каталогу"; return 1; }
-    echo "Завантажую $file з $repo."
-    for name in "$file" "$file.sha256"; do
-        if ! error=$(curl -fsSL --proto "$GITHUB_PROTO" --max-redirs 5 --connect-timeout 20 --max-time 300 \
-            --max-filesize "$MAX_ARTIFACT" -o "$tmp/$name" "$base/$name" 2>&1); then
-            rm -rf -- "$tmp"
-            echo "@result download $name: ${error##*$'\n'}"
+    # The function has more than one exit: this trap removes the directory at each of them.
+    trap 'rm -rf -- "$tmp"; trap - RETURN' RETURN
+
+    if [[ -s $root/github-token ]]; then
+        api=1
+        command -v jq >/dev/null || { echo "@result download немає jq на хості"; return 1; }
+        # The token goes in a file, not in the command line: other users can see the command line in ps.
+        (umask 077; printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$root/github-token")" > "$tmp/headers")
+        url=$GITHUB_API/repos/$repo/releases/latest
+        [[ $version == latest ]] || url=$GITHUB_API/repos/$repo/releases/tags/v$version
+        if ! error=$(github -H @"$tmp/headers" -H 'Accept: application/vnd.github+json' -o "$tmp/release.json" "$url" 2>&1); then
+            echo "@result download реліз $version: ${error##*$'\n'}"
             return 1
         fi
+        version=$(jq -r '.tag_name // empty' "$tmp/release.json" 2>/dev/null)
+        version=${version#v}
+    elif [[ $version == latest ]]; then
+        # /releases/latest redirects to /releases/tag/v<VERSION>.
+        if ! url=$(github -I -o /dev/null -w '%{url_effective}' "$GITHUB_BASE/$repo/releases/latest" 2>&1); then
+            echo "@result download останній реліз: ${url##*$'\n'}"
+            return 1
+        fi
+        version=${url##*/v}
+    fi
+    if [[ ! $version =~ $VERSION_RE ]]; then
+        echo "@result download у $repo немає релізу v<VERSION>"
+        return 1
+    fi
+    echo "@version $version"
+    FETCHED=$version
+
+    file=$service-$version.tar.gz
+    if [[ -f $dir/$file && -f $dir/$file.sha256 ]]; then
+        echo "$file уже в artifacts/."
+        return 0
+    fi
+    echo "Завантажую $file з $repo."
+    for name in "$file" "$file.sha256"; do
+        if (( api )); then
+            asset=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' "$tmp/release.json" 2>/dev/null)
+            [[ $asset =~ ^[0-9]+$ ]] || { echo "@result download у релізі v$version немає $name"; return 1; }
+            error=$(github -H @"$tmp/headers" -H 'Accept: application/octet-stream' -o "$tmp/$name" "$GITHUB_API/repos/$repo/releases/assets/$asset" 2>&1)
+        else
+            error=$(github -o "$tmp/$name" "$GITHUB_BASE/$repo/releases/download/v$version/$name" 2>&1)
+        fi || { echo "@result download $name: ${error##*$'\n'}"; return 1; }
     done
     if ! (cd "$tmp" && sha256sum -c "$file.sha256" >/dev/null 2>&1); then
-        rm -rf -- "$tmp"
         echo "@result checksum $file"
         return 1
     fi
+    read -r uid gid <<< "$(stat -c '%u %g' "$dir")"
     for name in "$file" "$file.sha256"; do
         install -m 644 -o "$uid" -g "$gid" "$tmp/$name" "$dir/.$name.new" && mv -f "$dir/.$name.new" "$dir/$name" || {
-            rm -rf -- "$tmp" "$dir/.$name.new"
+            rm -f -- "$dir/.$name.new"
             echo "@result no-artifacts не вдалося записати $dir/$name"
             return 1
         }
     done
-    rm -rf -- "$tmp"
-    echo "Готово: $dir/$file"
-    echo "@result ok $file"
+    echo "Завантажено: $dir/$file"
 }
 
 run_one() {
@@ -133,14 +173,15 @@ run_one() {
                 return
             fi
             ;;
-        fetch)
-            [[ ${version:-} =~ $VERSION_RE ]] || { reject "$id" "неправильна версія"; return; }
-            echo "$line ($id)"
-            fetch_release "$service" "$version" "$root" >> "$RESULTS/$id.log" 2>&1
-            code=$?
-            echo "Код завершення: $code"
-            finish "$id" "$code"
-            return
+        update)
+            [[ ${version:-} == latest || ${version:-} =~ $VERSION_RE ]] || { reject "$id" "неправильна версія"; return; }
+            FETCHED=
+            if ! fetch_release "$service" "$version" "$root" >> "$RESULTS/$id.log" 2>&1; then
+                echo "$line ($id): реліз не завантажено"
+                finish "$id" 1
+                return
+            fi
+            args=("$root/artifacts/$service-$FETCHED.tar.gz")
             ;;
         *) reject "$id" "невідома дія"; return ;;
     esac

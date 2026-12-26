@@ -121,6 +121,6 @@ public sealed class GitHubOptions
     /// <summary>The secret of the repository webhook (the HMAC-SHA256 signature). Empty: the endpoint is off.</summary>
     public string WebhookSecret { get; set; } = "";
 
-    /// <summary>owner/repo. If it has a value, the bot ignores the events of other repositories.</summary>
+    /// <summary>owner/repo. If it has a value, the bot ignores the events of other repositories, except the GITHUB_REPO of the services.</summary>
     public string Repository { get; set; } = "";
 }

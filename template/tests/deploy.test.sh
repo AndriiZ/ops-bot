@@ -6,7 +6,7 @@
 set -uo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Run as root (the deploy scripts need root)." >&2; exit 1; }
-for tool in python3 curl flock sha256sum tar; do
+for tool in python3 curl jq flock sha256sum tar; do
     command -v "$tool" >/dev/null || { echo "Install $tool." >&2; exit 1; }
 done
 
@@ -187,59 +187,120 @@ bash "$runner" > "$WORK/runner.txt" 2>&1
 check "the runner rolls back" 0 "$(cat "$BOT/data/results/20261021100003-dddddd.done" 2>/dev/null)"
 check "app shows v3.0.0.1" v3.0.0.1 "$(active)"
 
-echo "ops-runner.sh fetch"
-# A local server plays GitHub: <base>/<owner>/<repo>/releases/download/v<VERSION>/<file>.
+echo "ops-runner.sh update"
+# A local server plays GitHub. The repository acme/demo is public: <base>/<owner>/<repo>/releases/….
+# The repository acme/private gives an answer only to the API with the correct token.
 GH=$WORK/gh
 GH_PORT=$((PORT + 1))
-release_dir() { echo "$GH/acme/demo/releases/download/v$1"; }
+release_dir() { echo "$GH/v$1"; }
 publish() {
-    local version=$1 dir
+    local version=$1 kind=${2:-} dir
     dir=$(release_dir "$version")
     mkdir -p "$dir"
-    artifact "$version" >/dev/null
+    artifact "$version" $kind >/dev/null
     mv "$ROOT/artifacts/$SERVICE-$version.tar.gz" "$ROOT/artifacts/$SERVICE-$version.tar.gz.sha256" "$dir/"
 }
 mkdir -p "$GH"
-setsid python3 -m http.server "$GH_PORT" --bind 127.0.0.1 --directory "$GH" >/dev/null 2>&1 &
+cat > "$WORK/github.py" <<'EOF'
+import http.server, json, os, re, sys
+root, port = sys.argv[1], int(sys.argv[2])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def answer(self, code, body=b'', location=None):
+        self.send_response(code)
+        if location: self.send_header('Location', location)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command == 'GET': self.wfile.write(body)
+    def file(self, name):
+        path = os.path.join(root, name)
+        self.answer(200, open(path, 'rb').read()) if os.path.isfile(path) else self.answer(404)
+    def do_GET(self):
+        latest = open(os.path.join(root, 'latest')).read().strip()
+        if self.path == '/acme/demo/releases/latest': return self.answer(302, location='/acme/demo/releases/tag/v' + latest)
+        if self.path.startswith('/acme/demo/releases/tag/'): return self.answer(200, b'page')
+        if m := re.fullmatch(r'/acme/demo/releases/download/(v[^/]+/[^/]+)', self.path): return self.file(m[1])
+        if not self.path.startswith('/repos/acme/private/'): return self.answer(404)
+        if self.headers.get('Authorization') != 'Bearer good-token': return self.answer(404)
+        files = sorted(os.path.join(d, f) for d in os.listdir(root) if d != 'latest' for f in os.listdir(os.path.join(root, d)))
+        if m := re.fullmatch(r'/repos/acme/private/releases/(?:latest|tags/v(.+))', self.path):
+            version = m[1] or latest
+            assets = [{'id': i, 'name': os.path.basename(f)} for i, f in enumerate(files) if os.path.dirname(f) == 'v' + version]
+            return self.answer(200, json.dumps({'tag_name': 'v' + version, 'assets': assets}).encode()) if assets else self.answer(404)
+        if (m := re.fullmatch(r'/repos/acme/private/releases/assets/(\d+)', self.path)) and self.headers.get('Accept') == 'application/octet-stream':
+            return self.file(files[int(m[1])])
+        self.answer(404)
+    do_HEAD = do_GET
+http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
+EOF
+setsid python3 "$WORK/github.py" "$GH" "$GH_PORT" >/dev/null 2>&1 &
 GH_PID=$!
 trap 'kill "$GH_PID" 2>/dev/null; cleanup' EXIT
 sleep 0.5
-export GITHUB_BASE=http://127.0.0.1:$GH_PORT GITHUB_PROTO==http
+export GITHUB_BASE=http://127.0.0.1:$GH_PORT GITHUB_API=http://127.0.0.1:$GH_PORT GITHUB_PROTO==http
 echo "GITHUB_REPO=acme/demo" >> "$ROOT/configs/service.env"
 publish 3.0.0.5
 publish 3.0.0.6
+publish 3.0.0.7
+publish 3.0.0.8 broken
+publish 3.0.0.9
+echo 3.0.0.7 > "$GH/latest"
 # The checksum of 3.0.0.6 does not match the file.
 echo "0000000000000000000000000000000000000000000000000000000000000000  $SERVICE-3.0.0.6.tar.gz" > "$(release_dir 3.0.0.6)/$SERVICE-3.0.0.6.tar.gz.sha256"
-fetch_result() { cat "$BOT/data/results/$1.done" 2>/dev/null; }
-fetch_code() { grep '^@result ' "$BOT/data/results/$1.log" | tail -n 1 | cut -d ' ' -f 2; }
+result() { cat "$BOT/data/results/$1.done" 2>/dev/null; }
+result_code() { grep '^@result ' "$BOT/data/results/$1.log" | tail -n 1 | cut -d ' ' -f 2; }
+result_version() { sed -n 's/^@version //p' "$BOT/data/results/$1.log"; }
+run_runner() { bash "$runner" > "$WORK/runner.txt" 2>&1; }
 
-request 20261021100010-aaaa10 "fetch $SERVICE 3.0.0.5"
-request 20261021100011-aaaa11 "fetch $SERVICE 3.0.0.9"
-request 20261021100012-aaaa12 "fetch $SERVICE 3.0.0.6"
-request 20261021100013-aaaa13 "fetch $SERVICE 3.0.0.5;rm"
-request 20261021100014-aaaa14 "fetch other-svc 3.0.0.5"
-bash "$runner" > "$WORK/runner.txt" 2>&1
-check "fetch downloads the artifact" 0 "$(fetch_result 20261021100010-aaaa10)"
-check "the result of the download" ok "$(fetch_code 20261021100010-aaaa10)"
+request 20261021100010-aaaa10 "update $SERVICE 3.0.0.5"
+request 20261021100011-aaaa11 "update $SERVICE 3.0.0.99"
+request 20261021100012-aaaa12 "update $SERVICE 3.0.0.6"
+request 20261021100013-aaaa13 "update $SERVICE 3.0.0.5;rm"
+request 20261021100014-aaaa14 "update other-svc 3.0.0.5"
+run_runner
+check "update downloads and deploys the release" "0 ok 3.0.0.5" "$(result 20261021100010-aaaa10) $(result_code 20261021100010-aaaa10) $(result_version 20261021100010-aaaa10)"
+check "app shows v3.0.0.5" v3.0.0.5 "$(active)"
 check "the artifact and the checksum are in artifacts" "$SERVICE-3.0.0.5.tar.gz $SERVICE-3.0.0.5.tar.gz.sha256" \
     "$(cd "$ROOT/artifacts" && ls | grep -F 3.0.0.5 | tr '\n' ' ' | sed 's/ $//')"
-check "the checksum of the downloaded artifact is correct" 0 "$(cd "$ROOT/artifacts" && sha256sum -c "$SERVICE-3.0.0.5.tar.gz.sha256" >/dev/null 2>&1; echo $?)"
-check "a missing release is an error" 1 "$(fetch_result 20261021100011-aaaa11)"
-check "the result of a missing release" download "$(fetch_code 20261021100011-aaaa11)"
-check "a wrong checksum is an error" 1 "$(fetch_result 20261021100012-aaaa12)"
-check "the result of a wrong checksum" checksum "$(fetch_code 20261021100012-aaaa12)"
+check "a missing release is an error" "1 download" "$(result 20261021100011-aaaa11) $(result_code 20261021100011-aaaa11)"
+check "a wrong checksum is an error" "1 checksum" "$(result 20261021100012-aaaa12) $(result_code 20261021100012-aaaa12)"
 check "a wrong download leaves nothing in artifacts" "" "$(ls -A "$ROOT/artifacts" | grep -F 3.0.0.6)"
-check "a wrong version in fetch" 126 "$(fetch_result 20261021100013-aaaa13)"
-check "a fetch of a service that is not allowed" 126 "$(fetch_result 20261021100014-aaaa14)"
+check "a wrong version in update" 126 "$(result 20261021100013-aaaa13)"
+check "an update of a service that is not allowed" 126 "$(result 20261021100014-aaaa14)"
+
+request 20261021100015-aaaa15 "update $SERVICE latest"
+run_runner
+check "update to the latest release" "0 ok 3.0.0.7" "$(result 20261021100015-aaaa15) $(result_code 20261021100015-aaaa15) $(result_version 20261021100015-aaaa15)"
+request 20261021100016-aaaa16 "update $SERVICE latest"
+run_runner
+check "the latest release is active already" "1 active 3.0.0.7" "$(result 20261021100016-aaaa16) $(result_code 20261021100016-aaaa16) $(result_version 20261021100016-aaaa16)"
+request 20261021100017-aaaa17 "update $SERVICE 3.0.0.8"
+run_runner
+check "a broken release goes back" "2 rolled-back v3.0.0.7" "$(result 20261021100017-aaaa17) $(result_code 20261021100017-aaaa17) $(active)"
+
+# A private repository: only the API, only with the token.
+sed -i 's/^GITHUB_REPO=.*/GITHUB_REPO=acme\/private/' "$ROOT/configs/service.env"
+echo 3.0.0.9 > "$GH/latest"
+request 20261021100018-aaaa18 "update $SERVICE latest"
+run_runner
+check "a private repository without a token" "1 download" "$(result 20261021100018-aaaa18) $(result_code 20261021100018-aaaa18)"
+(umask 077; echo wrong-token > "$ROOT/github-token")
+request 20261021100019-aaaa19 "update $SERVICE latest"
+run_runner
+check "a wrong token" "1 download" "$(result 20261021100019-aaaa19) $(result_code 20261021100019-aaaa19)"
+echo good-token > "$ROOT/github-token"
+request 20261021100020-aaaa20 "update $SERVICE latest"
+run_runner
+check "a private repository with the token" "0 ok 3.0.0.9 v3.0.0.9" "$(result 20261021100020-aaaa20) $(result_code 20261021100020-aaaa20) $(result_version 20261021100020-aaaa20) $(active)"
+check "no result has the token" "" "$(grep -rl -e good-token -e wrong-token "$BOT/data/results" "$WORK/runner.txt")"
 check "no temporary directory stays" "" "$(ls /tmp | grep -F ops-fetch.)"
 
 # Without GITHUB_REPO in service.env, the request does not download.
 sed -i '/^GITHUB_REPO=/d' "$ROOT/configs/service.env"
-request 20261021100015-aaaa15 "fetch $SERVICE 3.0.0.5"
-bash "$runner" > "$WORK/runner.txt" 2>&1
-check "fetch without GITHUB_REPO is an error" 1 "$(fetch_result 20261021100015-aaaa15)"
-check "the result without GITHUB_REPO" no-repo "$(fetch_code 20261021100015-aaaa15)"
-unset GITHUB_BASE GITHUB_PROTO
+request 20261021100021-aaaa21 "update $SERVICE 3.0.0.5"
+run_runner
+check "update without GITHUB_REPO is an error" "1 no-repo" "$(result 20261021100021-aaaa21) $(result_code 20261021100021-aaaa21)"
+unset GITHUB_BASE GITHUB_API GITHUB_PROTO
 
 if (( FAILED )); then
     echo "FAILED"

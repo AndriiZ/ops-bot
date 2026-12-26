@@ -62,7 +62,8 @@ internal sealed partial class ServiceMonitor(
                 }
             }
 
-            if (state.NewArtifact is { } version && reported.TryAdd(service.Id, version))
+            // During an update, the new artifact is not a news: ResultWatcher tells the result.
+            if (state.NewArtifact is { } version && requests.Pending().All(p => p.Service != service.Id) && reported.TryAdd(service.Id, version))
             {
                 var list = changes.ForDeploy(service, state.Active, version);
                 await notifier.BroadcastAsync(t => Cards.ArtifactArrived(t, state, version, list), cancellationToken);

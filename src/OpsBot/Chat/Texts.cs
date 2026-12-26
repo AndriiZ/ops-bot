@@ -41,6 +41,7 @@ internal sealed class Texts
     public string DeployButton(string version) => T($"🚀 Розгорнути {version}", $"🚀 Deploy {version}");
     public string RollbackButton(string version) => T($"↩️ Відкотити на {version}", $"↩️ Roll back to {version}");
     public string ConfirmDeploy => T("✅ Так, розгорнути", "✅ Yes, deploy");
+    public string ConfirmUpdate => T("✅ Так, оновити", "✅ Yes, update");
     public string ConfirmRollback => T("✅ Так, відкотити", "✅ Yes, roll back");
     public string ServiceButton(string title) => T($"📊 {title}", $"📊 {title}");
 
@@ -51,8 +52,8 @@ internal sealed class Texts
     public string NoAccessShort => T("⛔ Немає доступу", "⛔ No access");
 
     public string Help => T(
-        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/stats — аптайм сервера й бота, вільне місце\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
-        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/stats — uptime of the server and of the bot, free space\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
+        "Бот керує сервісами цього хоста за стандартом розгортання: показує стан, розгортає нові версії з GitHub чи artifacts/ і відкочує на попередні.\n\n/status — стан сервісів\n/stats — аптайм сервера й бота, вільне місце\n/proxy — перевірка доступності бота ззовні через проксі\n/help — довідка\n\nОсновні команди — на кнопках під полем введення.",
+        "The bot manages the services of this host by the deploy standard: it shows the state, deploys new versions from GitHub or artifacts/ and rolls back to previous versions.\n\n/status — state of the services\n/stats — uptime of the server and of the bot, free space\n/proxy — check the bot from outside through the proxies\n/help — help\n\nThe main commands are on the buttons under the input field.");
 
     // The command menu.
     public string CommandProxy => T("Перевірити проксі", "Check the proxies");
@@ -210,11 +211,13 @@ internal sealed class Texts
         "Покладіть артефакт у artifacts/ сервісу: після цього бот запропонує розгорнути.",
         "Put the artifact in artifacts/ of the service: then the bot offers to deploy it.");
 
-    public string ReleaseFetchHint => T(
-        "Натисніть кнопку, щоб завантажити артефакт на хост: після цього бот запропонує розгорнути.",
-        "Press the button to download the artifact to the host: then the bot offers to deploy it.");
+    public string ReleaseUpdateHint => T(
+        "Кнопка завантажить реліз, розгорне його й перевірить. Якщо він не запрацює, повернеться попередній.",
+        "The button downloads the release, deploys it and examines it. If it does not work, the previous release runs again.");
 
-    public string FetchButton(string version) => T($"⬇️ Завантажити реліз {version}", $"⬇️ Download the release {version}");
+    public string UpdateButton(string version) => version == PendingRequest.Latest
+        ? T("⬆️ Останній реліз з GitHub", "⬆️ Latest release from GitHub")
+        : T($"⬆️ Оновити до {version}", $"⬆️ Update to {version}");
 
     public string ChangesSince(string? since) => since is null ? T("Зміни", "Changes") : T($"Зміни після {since}", $"Changes since {since}");
 
@@ -255,7 +258,7 @@ internal sealed class Texts
     public string Waiting(PendingRequest request) => request.Action switch
     {
         DeployAction.Deploy => T($"⏳ Виконується розгортання {request.Version}", $"⏳ Deploy of {request.Version} is running"),
-        DeployAction.Fetch => T($"⏳ Завантажується реліз {request.Version}", $"⏳ The release {request.Version} is downloading"),
+        DeployAction.Update => T($"⏳ Виконується оновлення до {VersionName(request)}", $"⏳ Update to {VersionName(request)} is running"),
         _ => T($"⏳ Виконується відкат на {request.Version}", $"⏳ Rollback to {request.Version} is running"),
     };
 
@@ -266,6 +269,13 @@ internal sealed class Texts
     public string AskDeploy(string title, string version, string? active) => active is null
         ? T($"Розгорнути <b>{title}</b> {version}? Активного релізу немає.", $"Deploy <b>{title}</b> {version}? There is no active release.")
         : T($"Розгорнути <b>{title}</b> {version}? Зараз працює {active}.", $"Deploy <b>{title}</b> {version}? Now {active} runs.");
+
+    public string AskUpdate(string title, string version, string? active, string repository)
+    {
+        var target = version == PendingRequest.Latest ? T("останнього релізу", "the latest release") : version;
+        return T($"Оновити <b>{title}</b> до {target} з GitHub ({repository})? ", $"Update <b>{title}</b> to {target} from GitHub ({repository})? ")
+            + (active is null ? T("Активного релізу немає.", "There is no active release.") : T($"Зараз працює {active}.", $"Now {active} runs."));
+    }
 
     public string AskRollback(string title, string version, string active) =>
         T($"Відкотити <b>{title}</b> на {version}? Зараз працює {active}.", $"Roll back <b>{title}</b> to {version}? Now {active} runs.");
@@ -284,13 +294,17 @@ internal sealed class Texts
     {
         DeployAction.Deploy => T($"⏳ Розгортання <b>{title}</b> {request.Version} у черзі. Результат прийде окремим повідомленням.",
             $"⏳ Deploy of <b>{title}</b> {request.Version} is in the queue. The result comes in a separate message."),
-        DeployAction.Fetch => T($"⏳ Завантаження <b>{title}</b> {request.Version} з GitHub у черзі. Результат прийде окремим повідомленням.",
-            $"⏳ The download of <b>{title}</b> {request.Version} from GitHub is in the queue. The result comes in a separate message."),
+        DeployAction.Update => T($"⏳ Оновлення <b>{title}</b> до {VersionName(request)} з GitHub у черзі. Результат прийде окремим повідомленням.",
+            $"⏳ Update of <b>{title}</b> to {VersionName(request)} from GitHub is in the queue. The result comes in a separate message."),
         _ => T($"⏳ Відкат <b>{title}</b> на {request.Version} у черзі. Результат прийде окремим повідомленням.",
             $"⏳ Rollback of <b>{title}</b> to {request.Version} is in the queue. The result comes in a separate message."),
     };
 
-    public string ArtifactPresent => T("Артефакт уже на хості.", "The artifact is already on the host.");
+    private string VersionName(PendingRequest request) =>
+        request.Version == PendingRequest.Latest ? T("останнього релізу", "the latest release") : request.Version;
+
+    public string AlreadyLatest(string title, string version) =>
+        T($"ℹ️ <b>{title}</b>: {version} — останній реліз, оновлювати нічого.", $"ℹ️ <b>{title}</b>: {version} is the latest release, there is nothing to update.");
 
     public string Busy => T("Для цього сервісу вже виконується запит.", "A request for this service is already running.");
     public string Outdated => T("Стан змінився, оновіть картку.", "The state changed, refresh the card.");
@@ -299,8 +313,10 @@ internal sealed class Texts
     // After a deploy or a rollback.
     public string Headline(PendingRequest request, string title, int exitCode)
     {
-        var (v, from) = (request.Version, request.From ?? "—");
-        return (request.Action, exitCode) switch
+        var (v, from) = (VersionName(request), request.From ?? "—");
+        // An update ends with a deploy: the results are the same.
+        var action = request.Action == DeployAction.Update ? DeployAction.Deploy : request.Action;
+        return (action, exitCode) switch
         {
             (DeployAction.Deploy, 0) => T($"✅ <b>{title}</b>: розгорнуто {v} (було {from}).", $"✅ <b>{title}</b>: {v} is deployed (was {from})."),
             (DeployAction.Deploy, 1) => T($"❌ <b>{title}</b>: розгортання {v} не виконано, сервіс не змінено.", $"❌ <b>{title}</b>: deploy of {v} did not run, the service did not change."),
@@ -308,10 +324,8 @@ internal sealed class Texts
             (DeployAction.Rollback, 0) => T($"↩️ <b>{title}</b>: відкочено на {v} (було {from}).", $"↩️ <b>{title}</b>: rolled back to {v} (was {from})."),
             (DeployAction.Rollback, 1) => T($"❌ <b>{title}</b>: відкат на {v} не виконано, сервіс не змінено.", $"❌ <b>{title}</b>: rollback to {v} did not run, the service did not change."),
             (DeployAction.Rollback, 2) => T($"⚠️ <b>{title}</b>: реліз {v} не працює, повернуто {from}.", $"⚠️ <b>{title}</b>: release {v} does not work, {from} runs again."),
-            (DeployAction.Fetch, 0) => T($"⬇️ <b>{title}</b>: реліз {v} завантажено в artifacts/.", $"⬇️ <b>{title}</b>: the release {v} is downloaded to artifacts/."),
-            (DeployAction.Fetch, 1) => T($"❌ <b>{title}</b>: не вдалося завантажити реліз {v}.", $"❌ <b>{title}</b>: cannot download the release {v}."),
-            (_, 3) => T($"🆘 <b>{title}</b>: сервіс не працює після {(request.Action == DeployAction.Deploy ? "розгортання" : "відкату")} {v}. Потрібне втручання.",
-                $"🆘 <b>{title}</b>: the service does not work after the {(request.Action == DeployAction.Deploy ? "deploy" : "rollback")} of {v}. Action is necessary."),
+            (_, 3) => T($"🆘 <b>{title}</b>: сервіс не працює після {(action == DeployAction.Deploy ? "розгортання" : "відкату")} {v}. Потрібне втручання.",
+                $"🆘 <b>{title}</b>: the service does not work after the {(action == DeployAction.Deploy ? "deploy" : "rollback")} of {v}. Action is necessary."),
             (_, 124 or 137) => T($"⌛ <b>{title}</b>: {v} — час вийшов, перевірте стан.", $"⌛ <b>{title}</b>: {v} — the time limit passed, examine the state."),
             (_, 126) => T($"❌ <b>{title}</b>: ops-runner відхилив запит {v}.", $"❌ <b>{title}</b>: ops-runner rejected the request {v}."),
             _ => T($"❌ <b>{title}</b>: {v} — код завершення {exitCode}.", $"❌ <b>{title}</b>: {v} — exit code {exitCode}."),
